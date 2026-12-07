@@ -385,6 +385,26 @@ class _LiveSensorCard extends StatelessWidget {
                 Text('IMU ${wearable.sampleRate} Hz', style: text.bodySmall),
               ],
             ),
+            if (wearable.exercising == false) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.bedtime,
+                    size: 16,
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'The wearable is idle to save battery. Its sensors '
+                      'turn on when you start a set.',
+                      style: text.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             _AxisRow(
               label: 'Accel (g)',

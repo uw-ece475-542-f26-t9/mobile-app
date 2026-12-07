@@ -1,13 +1,6 @@
-import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter/services.dart';
-
 import 'rep_features.dart';
-
-/// Where the trained model is bundled. tools/train_fatigue_model.py writes
-/// this file.
-const fatigueModelAsset = 'assets/models/fatigue_model.json';
 
 /// Reps to stop short of failure: the goal is ending the set 2–3 reps
 /// before failure, not at it.
@@ -87,75 +80,5 @@ class VelocityLossModel implements FatigueModel {
       repsToFailure: toFailure,
       source: name,
     );
-  }
-}
-
-/// A linear model trained by tools/train_fatigue_model.py that predicts
-/// reps to failure from a rep's [RepFeatures.modelInputs].
-class LinearRirModel implements FatigueModel {
-  LinearRirModel({
-    required this.name,
-    required this.features,
-    required this.mean,
-    required this.std,
-    required this.coef,
-    required this.intercept,
-  });
-
-  factory LinearRirModel.fromJson(Map<String, Object?> json) {
-    List<double> nums(String key) => [
-      for (final v in json[key] as List) (v as num).toDouble(),
-    ];
-    final model = LinearRirModel(
-      name: json['name'] as String? ?? 'Trained model',
-      features: [for (final f in json['features'] as List) f as String],
-      mean: nums('mean'),
-      std: nums('std'),
-      coef: nums('coef'),
-      intercept: (json['intercept'] as num).toDouble(),
-    );
-    final n = model.features.length;
-    if (model.mean.length != n ||
-        model.std.length != n ||
-        model.coef.length != n) {
-      throw const FormatException('features, mean, std and coef must match');
-    }
-    return model;
-  }
-
-  @override
-  final String name;
-  final List<String> features;
-  final List<double> mean, std, coef;
-  final double intercept;
-
-  @override
-  FatigueEstimate? predict(List<RepFeatures> reps) {
-    // The relative features need a baseline to compare against.
-    if (reps.length < 2) return null;
-    final inputs = reps.last.modelInputs;
-    var rir = intercept;
-    for (var i = 0; i < features.length; i++) {
-      final x = inputs[features[i]];
-      if (x == null) return null;
-      rir += coef[i] * (x - mean[i]) / (std[i] == 0 ? 1 : std[i]);
-    }
-    rir = max(0, rir);
-    final done = reps.length;
-    return FatigueEstimate(
-      fatigue: done / (done + rir),
-      repsToFailure: rir,
-      source: name,
-    );
-  }
-}
-
-/// The bundled trained model, or the velocity baseline if there isn't one.
-Future<FatigueModel> loadFatigueModel({AssetBundle? bundle}) async {
-  try {
-    final raw = await (bundle ?? rootBundle).loadString(fatigueModelAsset);
-    return LinearRirModel.fromJson(jsonDecode(raw) as Map<String, Object?>);
-  } catch (_) {
-    return const VelocityLossModel();
   }
 }

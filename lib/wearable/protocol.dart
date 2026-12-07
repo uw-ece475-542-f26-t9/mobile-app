@@ -9,11 +9,26 @@ class WearableProtocol {
   static const imuCharUuid = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
   static const emgCharUuid = '53e27fb3-6de1-4f27-8303-d663c79b818b';
   static const repCharUuid = '65719722-b91f-43b3-adbc-7c455a80c50c';
+
+  /// Starts and stops an exercise: the wearable idles (sensors off) until
+  /// the app writes [controlStart], and idles again on [controlStop]. It
+  /// reads and notifies the state as one byte (1 exercising, 0 idle).
+  static const controlCharUuid = '6ea4a8f9-f607-48e5-9fee-31dd5c8f10e9';
+  static const controlStop = 0;
+  static const controlStart = 1;
+
+  /// The on-device model's measurements of each lift ([LiftUpdate]).
+  static const liftCharUuid = 'd1cb6c95-991f-4973-8bdf-d257c69b0c1c';
+  static const liftPacketLength = 19;
   static const imuRateHz = 50;
   static const imuPacketLength = 16;
   static const emgSnapshotHz = 10;
   static const emgPacketLength = 14;
   static const repPacketLength = 8;
+
+  /// Rep packets from firmware with the on-device model (model v1) carry
+  /// its output in bytes 8-11.
+  static const repModelPacketLength = 12;
 }
 
 /// One IMU reading from the forearm sensor.
@@ -108,38 +123,170 @@ class EmgSnapshot {
   }
 }
 
-/// The wearable's rep counter. Sent each time it counts a curl, and read
-/// once on connecting.
+/// The wearable's rep counter and on-device fatigue model. Sent after each
+/// lift, and read once on connecting.
 class RepUpdate {
   const RepUpdate({
     required this.timestampMs,
     required this.reps,
     required this.romDeg,
+    this.secondsLeft,
+    this.warn2 = false,
+    this.warn1 = false,
+    this.calibrated = false,
+    this.hasModel = false,
   });
 
   /// Milliseconds since the ESP32 booted.
   final int timestampMs;
 
-  /// Reps counted since the wearable booted. A set's reps are the difference
-  /// from the count when the set started.
+  /// Lifts in the wearable's current set (model v1 firmware, which starts a
+  /// set when the app starts an exercise). Older firmware sent reps since
+  /// boot here.
   final int reps;
 
-  /// How far the forearm swung on the latest rep, in degrees (0 before the
-  /// first rep).
+  /// The latest lift's top angle (model v1) or range of motion (older
+  /// firmware), in degrees; 0 before the first.
   final double romDeg;
 
-  /// Decodes the 8-byte little-endian packet:
-  ///   [0..3] uint32 timestamp (ms)
-  ///   [4..5] uint16 reps since boot
-  ///   [6..7] uint16 range of motion of the latest rep (0.1 deg)
+  /// The model's estimate of the seconds until form breaks down (the stop
+  /// point), or null before its first prediction in the set (it learns from
+  /// the first 3 lifts).
+  final double? secondsLeft;
+
+  /// The model's 2-rep and 1-rep warnings. The wearable buzzes on the
+  /// 2-rep one.
+  final bool warn2, warn1;
+
+  /// Whether the wearable has this person's rest calibration.
+  final bool calibrated;
+
+  /// Whether the packet came from firmware with the on-device model.
+  final bool hasModel;
+
+  /// Decodes the little-endian packet:
+  ///   [0..3]   uint32 timestamp (ms)
+  ///   [4..5]   uint16 lifts this set
+  ///   [6..7]   uint16 top angle of the latest lift (0.1 deg)
+  /// and from model v1 firmware:
+  ///   [8..9]   uint16 seconds to the stop point (0.1 s), 0xFFFF before the
+  ///            first prediction
+  ///   [10]     reserved
+  ///   [11]     flags: bit 0 2-rep warning, bit 1 1-rep warning,
+  ///            bit 2 calibrated
   /// Returns null if the packet is too short.
   static RepUpdate? fromPacket(List<int> bytes) {
     if (bytes.length < WearableProtocol.repPacketLength) return null;
     final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    final hasModel = bytes.length >= WearableProtocol.repModelPacketLength;
+    final left = hasModel ? data.getUint16(8, Endian.little) : 0xFFFF;
+    final flags = hasModel ? bytes[11] : 0;
     return RepUpdate(
       timestampMs: data.getUint32(0, Endian.little),
       reps: data.getUint16(4, Endian.little),
       romDeg: data.getUint16(6, Endian.little) / 10,
+      secondsLeft: left == 0xFFFF ? null : left / 10,
+      warn2: flags & 1 != 0,
+      warn1: flags & 2 != 0,
+      calibrated: flags & 4 != 0,
+      hasModel: hasModel,
+    );
+  }
+}
+
+/// The on-device model's (model v1's) measurements of one lift, sent just
+/// before the [RepUpdate] with its prediction. The ratios and changes
+/// compare the lift with the set's first 3 lifts, so they're null for those
+/// lifts, and null wherever the model couldn't measure them.
+class LiftUpdate {
+  const LiftUpdate({
+    required this.lift,
+    required this.baseline,
+    required this.emgOk,
+    required this.emgDead,
+    required this.hangFound,
+    this.topDeg,
+    this.peakDps,
+    this.rmsMv,
+    this.mdfRatio,
+    this.loudRatio,
+    this.speedLoss,
+    this.topChangeDeg,
+    this.tremorRatio,
+  });
+
+  /// Lift number in the set, from 1.
+  final int lift;
+
+  /// One of the set's first 3 lifts, which the rest are compared with.
+  final bool baseline;
+
+  /// The EMG was usable on this lift.
+  final bool emgOk;
+
+  /// The EMG has gone dead: no EMG measurements for the rest of the set
+  /// (usually an electrode that came loose).
+  final bool emgDead;
+
+  /// The model has found the arm hanging straight, which it measures the
+  /// curl's angle from.
+  final bool hangFound;
+
+  /// How high the curl went, in degrees from hanging.
+  final double? topDeg;
+
+  /// Fastest the forearm turned during the lift (deg/s).
+  final double? peakDps;
+
+  /// EMG level over the lift (mV RMS).
+  final double? rmsMv;
+
+  /// EMG middle (median) frequency vs the first 3 lifts. Falls with
+  /// fatigue.
+  final double? mdfRatio;
+
+  /// EMG loudness vs the first 3 lifts. Rises with fatigue.
+  final double? loudRatio;
+
+  /// 1 - peak speed / the first 3 lifts' (0.2 = 20% slower).
+  final double? speedLoss;
+
+  /// Top angle minus the first 3 lifts', in degrees.
+  final double? topChangeDeg;
+
+  /// Forearm tremor vs the first 3 lifts.
+  final double? tremorRatio;
+
+  /// Decodes the 19-byte little-endian packet (see sendLift() in the
+  /// firmware). Missing values are 0xFFFF (unsigned) or 0x8000 (signed).
+  static LiftUpdate? fromPacket(List<int> bytes) {
+    if (bytes.length < WearableProtocol.liftPacketLength) return null;
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    double? u(int offset, double scale) {
+      final v = data.getUint16(offset, Endian.little);
+      return v == 0xFFFF ? null : v / scale;
+    }
+
+    double? i(int offset, double scale) {
+      final v = data.getInt16(offset, Endian.little);
+      return v == -0x8000 ? null : v / scale;
+    }
+
+    final flags = bytes[2];
+    return LiftUpdate(
+      lift: data.getUint16(0, Endian.little),
+      baseline: flags & 1 != 0,
+      emgOk: flags & 2 != 0,
+      emgDead: flags & 4 != 0,
+      hangFound: flags & 8 != 0,
+      topDeg: i(3, 10),
+      peakDps: u(5, 10),
+      rmsMv: u(7, 10),
+      mdfRatio: u(9, 1000),
+      loudRatio: u(11, 1000),
+      speedLoss: i(13, 1000),
+      topChangeDeg: i(15, 10),
+      tremorRatio: u(17, 1000),
     );
   }
 }

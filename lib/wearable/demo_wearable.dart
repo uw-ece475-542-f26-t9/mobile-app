@@ -6,25 +6,33 @@ import 'protocol.dart';
 /// A simulated wearable so the app can be designed and demoed without the
 /// ESP32. It idles until a set starts, then streams bicep-curl motion that
 /// slows down and shortens as simulated fatigue builds, EMG snapshots that
-/// rise with each curl, and rep updates like the firmware's rep counter.
+/// rise with each curl, and lift and rep updates shaped like the on-device
+/// model's (model v1). Every number is made up to look plausible; none of
+/// it comes from the real model.
 class DemoWearable {
   static const _failureReps = 12;
+  static const _baselineLifts = 3;
+  static const _warnSeconds = 5.5;
 
   final _samples = StreamController<ImuSample>.broadcast();
   final _emg = StreamController<EmgSnapshot>.broadcast();
   final _reps = StreamController<RepUpdate>.broadcast();
+  final _lifts = StreamController<LiftUpdate>.broadcast();
   final _random = Random();
 
   Timer? _timer;
   int _clockMs = 0;
   bool _active = false;
   double _phase = 0; // completed curl cycles, fractional
-  int _repCount = 0; // since "boot", like the firmware
   int _repsThisSet = 0;
+  double _basePeak = 0, _baseTop = 0;
+  int _lowLifts = 0; // lifts in a row at or under _warnSeconds
+  bool _warn2 = false, _warn1 = false;
 
   Stream<ImuSample> get samples => _samples.stream;
   Stream<EmgSnapshot> get emg => _emg.stream;
   Stream<RepUpdate> get reps => _reps.stream;
+  Stream<LiftUpdate> get lifts => _lifts.stream;
 
   void start() {
     _timer ??= Timer.periodic(
@@ -43,6 +51,20 @@ class DemoWearable {
     _active = active;
     _phase = 0;
     _repsThisSet = 0;
+    _basePeak = _baseTop = 0;
+    _lowLifts = 0;
+    _warn2 = _warn1 = false;
+    if (active) {
+      _reps.add(
+        RepUpdate(
+          timestampMs: _clockMs,
+          reps: 0,
+          romDeg: 0,
+          calibrated: true,
+          hasModel: true,
+        ),
+      );
+    }
   }
 
   void _tick() {
@@ -73,10 +95,7 @@ class DemoWearable {
       // Like the firmware, count each curl part way down (~3/4 cycle).
       if ((_phase + 0.25).floor() > _repsThisSet) {
         _repsThisSet++;
-        _repCount++;
-        _reps.add(
-          RepUpdate(timestampMs: _clockMs, reps: _repCount, romDeg: romDeg),
-        );
+        _sendLift(progress, periodS, romDeg, noise);
       }
     }
 
@@ -111,10 +130,67 @@ class DemoWearable {
     );
   }
 
+  /// A lift as the model would report it: measurements, then the
+  /// prediction (none for the first 3 lifts), with the firmware's warning
+  /// rules (2-rep: first time at or under 5.5 s; 1-rep: two in a row).
+  void _sendLift(
+    double progress,
+    double periodS,
+    double romDeg,
+    double Function(double) noise,
+  ) {
+    final lift = _repsThisSet;
+    final baseline = lift <= _baselineLifts;
+    final peak = romDeg * pi / periodS * (1 + noise(0.06));
+    final top = romDeg + noise(4);
+    if (baseline) {
+      _basePeak += peak / _baselineLifts;
+      _baseTop += top / _baselineLifts;
+    }
+    _lifts.add(
+      LiftUpdate(
+        lift: lift,
+        baseline: baseline,
+        emgOk: true,
+        emgDead: false,
+        hangFound: true,
+        topDeg: top,
+        peakDps: peak,
+        rmsMv: 60 * (1 + 0.5 * progress) * (1 + noise(0.15)),
+        mdfRatio: baseline ? null : 1 - 0.15 * progress + noise(0.04),
+        loudRatio: baseline ? null : 1 + 0.4 * progress + noise(0.08),
+        speedLoss: baseline ? null : 1 - peak / _basePeak,
+        topChangeDeg: baseline ? null : top - _baseTop,
+        tremorRatio: baseline ? null : 1 + 1.5 * progress + noise(0.2),
+      ),
+    );
+
+    double? left;
+    if (!baseline) {
+      left = max(0.0, (_failureReps - lift) * periodS + noise(2));
+      _lowLifts = left <= _warnSeconds ? _lowLifts + 1 : 0;
+      _warn2 = _warn2 || _lowLifts >= 1;
+      _warn1 = _warn1 || _lowLifts >= 2;
+    }
+    _reps.add(
+      RepUpdate(
+        timestampMs: _clockMs,
+        reps: lift,
+        romDeg: top,
+        secondsLeft: left,
+        warn2: _warn2,
+        warn1: _warn1,
+        calibrated: true,
+        hasModel: true,
+      ),
+    );
+  }
+
   void dispose() {
     stop();
     _samples.close();
     _emg.close();
     _reps.close();
+    _lifts.close();
   }
 }

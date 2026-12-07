@@ -1,14 +1,11 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../fatigue/fatigue_model.dart';
-import '../fatigue/file_export.dart';
 import '../fatigue/rep_features.dart';
-import '../fatigue/training_data.dart';
 import '../wearable/protocol.dart';
 import '../wearable/wearable_controller.dart';
 import 'history_store.dart';
@@ -16,25 +13,36 @@ import 'history_store.dart';
 /// How close the lifter is to the safe end of the set.
 enum SetAdvice { keepGoing, almostDone, stop }
 
-/// Runs a set: counts reps from the wearable's rep counter, estimates
-/// fatigue after every rep, optionally records the set for model training,
-/// and keeps the history.
+/// One lift as the wearable's on-device model (model v1) reported it.
+class BoardLift {
+  BoardLift(this.number);
+
+  /// Lift number in the set, from 1.
+  final int number;
+
+  /// The model's measurements of the lift.
+  LiftUpdate? measures;
+
+  /// The model's seconds to the stop point after this lift; null for the
+  /// first 3 lifts.
+  double? secondsLeft;
+  bool warn2 = false, warn1 = false;
+}
+
+/// Runs a set: starts and stops the wearable, follows its on-device model
+/// (or, with older firmware, estimates fatigue in the app), and keeps the
+/// history.
 class WorkoutController extends ChangeNotifier {
-  WorkoutController(
-    this.wearable, {
-    HistoryStore? store,
-    TrainingStore? training,
-    FatigueModel? model,
-  }) : _store = store ?? HistoryStore(),
-       _training = training ?? TrainingStore(),
-       _model = model ?? const VelocityLossModel() {
+  WorkoutController(this.wearable, {HistoryStore? store, FatigueModel? model})
+    : _store = store ?? HistoryStore(),
+      _model = model ?? const VelocityLossModel() {
     _subs
       ..add(wearable.samples.listen(_onSample))
       ..add(wearable.emg.listen(_onEmg))
-      ..add(wearable.reps.listen(_onReps));
+      ..add(wearable.reps.listen(_onReps))
+      ..add(wearable.lifts.listen(_onLift));
     wearable.addListener(_onWearableChanged);
     _loadHistory();
-    if (model == null) _loadModel();
   }
 
   /// Seconds of arm motion kept for the live chart.
@@ -42,10 +50,9 @@ class WorkoutController extends ChangeNotifier {
 
   final WearableController wearable;
   final HistoryStore _store;
-  final TrainingStore _training;
   final _subs = <StreamSubscription<dynamic>>[];
 
-  FatigueModel _model;
+  final FatigueModel _model;
   bool _active = false;
   DateTime? _startedAt;
   Timer? _clock;
@@ -59,12 +66,8 @@ class WorkoutController extends ChangeNotifier {
   RepFeatureExtractor _extractor = RepFeatureExtractor();
   FatigueEstimate? _fatigue;
   double? _peakFatigue;
-
-  bool _recordForTraining = false;
-  SetRecording? _recording;
-  SetRecording? _pendingRecording;
-  int _trainingSetCount = 0;
-  String? _lastSubject;
+  RepUpdate? _board;
+  final Map<int, BoardLift> _boardLifts = {};
 
   bool get active => _active;
   int get reps => _reps;
@@ -88,44 +91,52 @@ class WorkoutController extends ChangeNotifier {
   /// Features of each rep so far in the set.
   List<RepFeatures> get repFeatures => _extractor.reps;
 
+  /// The wearable's on-device model (model v1) as of its latest lift this
+  /// set, or null if its firmware has no model or nothing has come yet.
+  RepUpdate? get boardModel => _board;
+
+  /// Whether the advice comes from the wearable's model rather than the
+  /// app's own estimate.
+  bool get adviceFromBoard => _board != null;
+
+  /// The wearable model's lifts this set, oldest first.
+  List<BoardLift> get boardLifts =>
+      _boardLifts.values.toList()..sort((a, b) => a.number - b.number);
+
+  /// The model's measurements of the latest lift.
+  LiftUpdate? get latestLift => boardLifts.lastOrNull?.measures;
+
   SetAdvice get advice {
+    final board = _board;
+    if (board != null) {
+      if (board.warn1) return SetAdvice.stop;
+      if (board.warn2) return SetAdvice.almostDone;
+      return SetAdvice.keepGoing;
+    }
     final f = _fatigue;
     if (f == null || f.safeRepsLeft > 1) return SetAdvice.keepGoing;
     if (f.safeRepsLeft > 0) return SetAdvice.almostDone;
     return SetAdvice.stop;
   }
 
-  /// Whether the next set is recorded for training.
-  bool get recordForTraining => _recordForTraining;
-  set recordForTraining(bool value) {
-    _recordForTraining = value;
-    notifyListeners();
-  }
-
-  /// A finished recorded set waiting for its labels.
-  SetRecording? get pendingRecording => _pendingRecording;
-  int get trainingSetCount => _trainingSetCount;
-  String? get lastSubject => _lastSubject;
-
   void startSet() {
-    if (_active || !wearable.isConnected || _pendingRecording != null) return;
+    if (_active || !wearable.isConnected) return;
     _active = true;
     _startedAt = DateTime.now();
-    // The wearable counts reps since it booted, so this set's reps are the
-    // ones after this count.
-    _repsAtStart = wearable.lastRepUpdate?.reps ?? 0;
+    // A wearable that takes start commands begins its own set from zero;
+    // older firmware counts reps since it booted, so this set's reps are
+    // the ones after this count.
+    _repsAtStart = wearable.countsPerSet
+        ? 0
+        : (wearable.lastRepUpdate?.reps ?? 0);
+    _board = null;
+    _boardLifts.clear();
     _reps = 0;
     _lastRomDeg = null;
     _motion.clear();
     _extractor = RepFeatureExtractor();
     _fatigue = null;
     _peakFatigue = null;
-    _recording = _recordForTraining
-        ? (SetRecording(
-            startedAt: _startedAt!,
-            deviceName: wearable.connected?.name ?? '',
-          )..modelName = _model.name)
-        : null;
     wearable.setActive(true);
     _clock = Timer.periodic(
       const Duration(seconds: 1),
@@ -142,53 +153,11 @@ class WorkoutController extends ChangeNotifier {
       reps: _reps,
       peakFatigue: _peakFatigue,
     );
-    final recording = _recording;
     _stop();
-    if (recording != null && recording.reps.isNotEmpty) {
-      _pendingRecording = recording;
-    }
     if (set.reps > 0) {
       _history = [set, ..._history];
       await _store.save(_history);
     }
-    notifyListeners();
-  }
-
-  /// Saves the pending recording with its labels: keeps the features on
-  /// the phone and exports the full file (with raw streams).
-  Future<void> saveRecording(SetLabels labels) async {
-    final recording = _pendingRecording;
-    if (recording == null) return;
-    _pendingRecording = null;
-    await _training.add(recording.toJson(labels, includeRaw: false));
-    await _training.setLastSubject(labels.subjectId);
-    _lastSubject = labels.subjectId;
-    _trainingSetCount++;
-    notifyListeners();
-    await exportJsonFile(
-      recording.fileName(labels),
-      jsonEncode(recording.toJson(labels)),
-    );
-  }
-
-  void discardRecording() {
-    _pendingRecording = null;
-    notifyListeners();
-  }
-
-  /// Exports every stored training set (features and labels) as one file.
-  Future<void> exportTrainingData() async {
-    final sets = await _training.load();
-    final t = DateTime.now();
-    await exportJsonFile(
-      'fatigue-training-data_${t.millisecondsSinceEpoch}.json',
-      exportAllJson(sets),
-    );
-  }
-
-  Future<void> clearTrainingData() async {
-    await _training.clear();
-    _trainingSetCount = 0;
     notifyListeners();
   }
 
@@ -201,7 +170,6 @@ class WorkoutController extends ChangeNotifier {
   void _stop() {
     _active = false;
     _startedAt = null;
-    _recording = null;
     _clock?.cancel();
     _clock = null;
     wearable.setActive(false);
@@ -210,7 +178,6 @@ class WorkoutController extends ChangeNotifier {
   void _onSample(ImuSample s) {
     if (!_active) return;
     _extractor.addSample(s);
-    _recording?.imu.add(s);
     _motion.add(sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz));
     const maxPoints = motionWindow * WearableProtocol.imuRateHz;
     if (_motion.length > maxPoints) _motion.removeAt(0);
@@ -224,36 +191,43 @@ class WorkoutController extends ChangeNotifier {
   void _onEmg(EmgSnapshot e) {
     if (!_active) return;
     _extractor.addEmg(e);
-    _recording?.emg.add(e);
   }
 
   void _onReps(RepUpdate update) {
     if (!_active) return;
+    final before = advice;
+    if (update.hasModel) {
+      _board = update;
+      if (update.reps > 0) {
+        _boardLifts.putIfAbsent(update.reps, () => BoardLift(update.reps))
+          ..secondsLeft = update.secondsLeft
+          ..warn2 = update.warn2
+          ..warn1 = update.warn1;
+      }
+    }
     final reps = max(0, update.reps - _repsAtStart);
-    _recording?.repEvents.add(update);
     _lastRomDeg = update.romDeg;
     // One feature row per new rep; the wearable may repeat a count we
     // already have (e.g. the read on connect).
     if (reps > _reps) {
       _reps = reps;
       if (_extractor.onRep(update) != null) {
-        final before = advice;
         _fatigue = _model.predict(_extractor.reps);
-        final recording = _recording;
-        if (recording != null) {
-          recording.reps
-            ..clear()
-            ..addAll(_extractor.reps);
-          recording.predictedRepsToFailure.add(_fatigue?.repsToFailure);
-        }
         if (_fatigue != null) {
           _peakFatigue = max(_peakFatigue ?? 0, _fatigue!.fatigue);
         }
-        if (advice != before && advice != SetAdvice.keepGoing) {
-          HapticFeedback.heavyImpact();
-        }
       }
     }
+    if (advice != before && advice != SetAdvice.keepGoing) {
+      HapticFeedback.heavyImpact();
+    }
+    notifyListeners();
+  }
+
+  void _onLift(LiftUpdate lift) {
+    if (!_active || lift.lift == 0) return;
+    _boardLifts.putIfAbsent(lift.lift, () => BoardLift(lift.lift)).measures =
+        lift;
     notifyListeners();
   }
 
@@ -264,13 +238,6 @@ class WorkoutController extends ChangeNotifier {
 
   Future<void> _loadHistory() async {
     _history = await _store.load();
-    _trainingSetCount = (await _training.load()).length;
-    _lastSubject = await _training.lastSubject();
-    notifyListeners();
-  }
-
-  Future<void> _loadModel() async {
-    _model = await loadFatigueModel();
     notifyListeners();
   }
 

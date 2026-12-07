@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 
-import '../fatigue/fatigue_model.dart';
-import '../fatigue/training_data.dart';
 import '../widgets/charts.dart';
 import '../workout/workout_controller.dart';
+import 'board_set_view.dart';
 
 class WorkoutScreen extends StatelessWidget {
   const WorkoutScreen({
@@ -20,10 +19,6 @@ class WorkoutScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([workout, workout.wearable]),
       builder: (context, _) {
-        // Labelling comes first, even if the wearable dropped.
-        if (workout.pendingRecording != null) {
-          return _LabelSet(workout: workout);
-        }
         if (!workout.wearable.isConnected) {
           return _NotConnected(onConnect: onConnect);
         }
@@ -98,11 +93,35 @@ class _Ready extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Tap Start, then curl. The wearable counts each rep, and the app '
-          'estimates your fatigue from the third rep on.',
+          workout.wearable.countsPerSet
+              ? 'Tap Start, then curl. The wearable\'s model learns your '
+                    'normal lift from your first 3 lifts, then tells you when '
+                    'your form is about to break down.'
+              : 'Tap Start, then curl. The wearable counts each rep, and the '
+                    'app estimates your fatigue from the third rep on.',
           textAlign: TextAlign.center,
           style: text.bodyMedium,
         ),
+        if (workout.wearable.exercising != null) ...[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                workout.wearable.exercising! ? Icons.sensors : Icons.bedtime,
+                size: 16,
+                color: scheme.outline,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                workout.wearable.exercising!
+                    ? 'Wearable awake'
+                    : 'Wearable idle: sensors off until you tap Start',
+                style: text.bodySmall,
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 28),
         SizedBox(
           height: 160,
@@ -123,7 +142,6 @@ class _Ready extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 28),
-        _TrainingCard(workout: workout),
         if (last != null) ...[
           const SizedBox(height: 8),
           Card(
@@ -139,86 +157,6 @@ class _Ready extends StatelessWidget {
   }
 }
 
-/// Turns on recording for model training and manages what's been saved.
-class _TrainingCard extends StatelessWidget {
-  const _TrainingCard({required this.workout});
-
-  final WorkoutController workout;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final count = workout.trainingSetCount;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SwitchListTile(
-              value: workout.recordForTraining,
-              onChanged: (v) => workout.recordForTraining = v,
-              secondary: const Icon(Icons.fiber_manual_record_outlined),
-              title: const Text('Record for model training'),
-              subtitle: const Text(
-                'Go to failure (or close), then label the set when it ends.',
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '$count training ${count == 1 ? 'set' : 'sets'} saved · '
-                      'model: ${workout.modelName}',
-                      style: text.bodySmall,
-                    ),
-                  ),
-                  if (count > 0) ...[
-                    TextButton(
-                      onPressed: workout.exportTrainingData,
-                      child: const Text('Export'),
-                    ),
-                    TextButton(
-                      onPressed: () => _confirmClear(context),
-                      child: const Text('Clear'),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _confirmClear(BuildContext context) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Clear training data?'),
-        content: const Text(
-          'This deletes the training sets saved on this device. Files you '
-          'already exported are not affected.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Clear'),
-          ),
-        ],
-      ),
-    );
-    if (ok == true) await workout.clearTrainingData();
-  }
-}
-
 class _ActiveSet extends StatelessWidget {
   const _ActiveSet({required this.workout});
 
@@ -228,73 +166,24 @@ class _ActiveSet extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final rom = workout.lastRomDeg;
     final fatigue = workout.fatigue;
 
     return Column(
       children: [
         _AdviceBanner(
           advice: workout.advice,
-          estimate: fatigue,
-          recording: workout.recordForTraining,
+          started: fatigue != null || workout.boardModel?.secondsLeft != null,
+          fromBoard: workout.adviceFromBoard,
         ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              SizedBox(
-                height: 230,
-                child: FatigueRing(
-                  fatigue: fatigue?.fatigue,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '${workout.reps}',
-                        style: text.displayLarge?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      Text(
-                        workout.reps == 1 ? 'rep' : 'reps',
-                        style: text.titleMedium,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  _Stat(
-                    label: 'Fatigue',
-                    value: fatigue == null
-                        ? '–'
-                        : '${(fatigue.fatigue * 100).round()}%',
-                  ),
-                  _Stat(
-                    label: 'Safe reps left',
-                    value: fatigue == null ? '–' : '${fatigue.safeRepsLeft}',
-                  ),
-                  _Stat(
-                    label: 'Last rep range',
-                    value: rom == null ? '–' : '${rom.round()}°',
-                  ),
-                  _Stat(label: 'Time', value: _formatDuration(workout.elapsed)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                fatigue == null
-                    ? 'Fatigue appears after a few reps. Model: '
-                          '${workout.modelName}.'
-                    : '≈${fatigue.repsToFailure.toStringAsFixed(1)} reps to '
-                          'failure · ${fatigue.source}',
-                textAlign: TextAlign.center,
-                style: text.bodySmall,
-              ),
-              const SizedBox(height: 16),
+              if (workout.boardModel != null)
+                BoardSetView(workout: workout)
+              else
+                ..._appEstimate(context),
+              const SizedBox(height: 12),
               Card(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
@@ -343,18 +232,80 @@ class _ActiveSet extends StatelessWidget {
       ],
     );
   }
+
+  /// Older firmware without the on-device model: the app's own estimate.
+  List<Widget> _appEstimate(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final rom = workout.lastRomDeg;
+    final fatigue = workout.fatigue;
+    return [
+      SizedBox(
+        height: 230,
+        child: FatigueRing(
+          fatigue: fatigue?.fatigue,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${workout.reps}',
+                style: text.displayLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(workout.reps == 1 ? 'rep' : 'reps', style: text.titleMedium),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 16),
+      Row(
+        children: [
+          _Stat(
+            label: 'Fatigue',
+            value: fatigue == null
+                ? '–'
+                : '${(fatigue.fatigue * 100).round()}%',
+          ),
+          _Stat(
+            label: 'Safe reps left',
+            value: fatigue == null ? '–' : '${fatigue.safeRepsLeft}',
+          ),
+          _Stat(
+            label: 'Last rep range',
+            value: rom == null ? '–' : '${rom.round()}°',
+          ),
+          _Stat(label: 'Time', value: _formatDuration(workout.elapsed)),
+        ],
+      ),
+      const SizedBox(height: 8),
+      Text(
+        fatigue == null
+            ? 'Fatigue appears after a few reps. Model: '
+                  '${workout.modelName}.'
+            : '≈${fatigue.repsToFailure.toStringAsFixed(1)} reps to '
+                  'failure · ${fatigue.source}',
+        textAlign: TextAlign.center,
+        style: text.bodySmall,
+      ),
+    ];
+  }
 }
 
 class _AdviceBanner extends StatelessWidget {
   const _AdviceBanner({
     required this.advice,
-    required this.estimate,
-    required this.recording,
+    required this.started,
+    required this.fromBoard,
   });
 
   final SetAdvice advice;
-  final FatigueEstimate? estimate;
-  final bool recording;
+
+  /// Whether there's an estimate yet.
+  final bool started;
+
+  /// Whether the advice is the wearable model's 2-rep / 1-rep warnings.
+  final bool fromBoard;
 
   @override
   Widget build(BuildContext context) {
@@ -362,20 +313,17 @@ class _AdviceBanner extends StatelessWidget {
       SetAdvice.keepGoing => (
         const Color(0xFF2E9E6A),
         Icons.trending_up,
-        estimate == null ? 'Set in progress' : 'Looking strong — keep going',
+        started ? 'Looking strong — keep going' : 'Set in progress',
       ),
       SetAdvice.almostDone => (
         const Color(0xFFE0A100),
         Icons.warning_amber_rounded,
-        'Almost there — one more safe rep',
+        fromBoard ? 'About 2 reps left' : 'Almost there — one more safe rep',
       ),
       SetAdvice.stop => (
         const Color(0xFFD9452B),
         Icons.front_hand,
-        // While collecting training data the lifter goes on to failure.
-        recording
-            ? 'Safe stop reached — continue only if recording to failure'
-            : 'Stop now — rack the weight',
+        fromBoard ? 'Last rep, then stop' : 'Stop now — rack the weight',
       ),
     };
     return AnimatedContainer(
@@ -397,173 +345,8 @@ class _AdviceBanner extends StatelessWidget {
               ),
             ),
           ),
-          if (recording)
-            const Chip(
-              avatar: Icon(Icons.circle, size: 10, color: Color(0xFFD9452B)),
-              label: Text('REC'),
-              visualDensity: VisualDensity.compact,
-            ),
         ],
       ),
-    );
-  }
-}
-
-/// After a recorded set: the labels the model learns from.
-class _LabelSet extends StatefulWidget {
-  const _LabelSet({required this.workout});
-
-  final WorkoutController workout;
-
-  @override
-  State<_LabelSet> createState() => _LabelSetState();
-}
-
-class _LabelSetState extends State<_LabelSet> {
-  late final _subject = TextEditingController(
-    text: widget.workout.lastSubject ?? '',
-  );
-  final _weight = TextEditingController();
-  final _notes = TextEditingController();
-  bool _failure = true;
-  int _repsInReserve = 1;
-  double? _rpe;
-  bool _saving = false;
-
-  @override
-  void dispose() {
-    _subject.dispose();
-    _weight.dispose();
-    _notes.dispose();
-    super.dispose();
-  }
-
-  bool get _valid =>
-      _subject.text.trim().isNotEmpty &&
-      (double.tryParse(_weight.text.trim()) ?? 0) > 0;
-
-  Future<void> _save() async {
-    setState(() => _saving = true);
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      await widget.workout.saveRecording(
-        SetLabels(
-          subjectId: _subject.text.trim(),
-          weightKg: double.parse(_weight.text.trim()),
-          reachedFailure: _failure,
-          repsInReserve: _failure ? 0 : _repsInReserve,
-          rpe: _rpe,
-          notes: _notes.text.trim(),
-        ),
-      );
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Training set saved and exported')),
-      );
-    } catch (e) {
-      // The set is already saved on the device; only the export failed.
-      messenger.showSnackBar(
-        SnackBar(content: Text('Saved, but the export failed: $e')),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final reps = widget.workout.pendingRecording!.reps.length;
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text('Label this set', style: text.headlineSmall),
-        const SizedBox(height: 4),
-        Text(
-          '$reps reps recorded. These answers are what the model learns '
-          'from, so be honest about how many you had left.',
-          style: text.bodyMedium,
-        ),
-        const SizedBox(height: 20),
-        TextField(
-          controller: _subject,
-          onChanged: (_) => setState(() {}),
-          decoration: const InputDecoration(
-            labelText: 'Subject ID',
-            hintText: 'e.g. S01 (no names)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _weight,
-          onChanged: (_) => setState(() {}),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Weight (kg)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          value: _failure,
-          onChanged: (v) => setState(() => _failure = v),
-          title: const Text('Went to failure'),
-          subtitle: const Text("Couldn't do another rep with good form"),
-        ),
-        if (!_failure)
-          Row(
-            children: [
-              const Expanded(child: Text('Reps left in the tank')),
-              IconButton(
-                onPressed: _repsInReserve > 1
-                    ? () => setState(() => _repsInReserve--)
-                    : null,
-                icon: const Icon(Icons.remove_circle_outline),
-              ),
-              Text('$_repsInReserve', style: text.titleLarge),
-              IconButton(
-                onPressed: _repsInReserve < 10
-                    ? () => setState(() => _repsInReserve++)
-                    : null,
-                icon: const Icon(Icons.add_circle_outline),
-              ),
-            ],
-          ),
-        const SizedBox(height: 8),
-        Text('Effort (RPE, optional)', style: text.titleSmall),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final v in [6.0, 7.0, 8.0, 9.0, 10.0])
-              ChoiceChip(
-                label: Text(v.toStringAsFixed(0)),
-                selected: _rpe == v,
-                onSelected: (s) => setState(() => _rpe = s ? v : null),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _notes,
-          decoration: const InputDecoration(
-            labelText: 'Notes (optional)',
-            hintText: 'e.g. sensor slipped on rep 8',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 20),
-        FilledButton.icon(
-          onPressed: _valid && !_saving ? _save : null,
-          icon: const Icon(Icons.save_alt),
-          label: const Text('Save & export'),
-          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
-        ),
-        const SizedBox(height: 8),
-        TextButton(
-          onPressed: _saving ? null : widget.workout.discardRecording,
-          child: const Text('Discard this set'),
-        ),
-      ],
     );
   }
 }

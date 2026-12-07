@@ -42,14 +42,21 @@ void main() {
     await tester.tap(find.text('Start'));
     await tester.pump();
 
-    // Demo curls take ~2.2 s each; give it time for a couple of reps.
+    // The demo reports like the on-device model: it learns from the first
+    // 3 lifts, then estimates the seconds until form breaks down.
+    expect(find.text('LIFTS'), findsOneWidget);
     expect(find.text('0'), findsOneWidget);
-    for (var i = 0; i < 60; i++) {
+    expect(find.text('Learning'), findsOneWidget);
+    // Demo curls take ~2.2 s each; give it time for 4+ lifts.
+    for (var i = 0; i < 110; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('0'), findsNothing);
-    expect(find.text('Last rep range'), findsOneWidget);
-    expect(find.textContaining('°'), findsOneWidget);
+    expect(find.text('Learning'), findsNothing);
+    expect(find.text('FORM BREAKS DOWN IN'), findsOneWidget);
+    expect(find.text('Your form'), findsOneWidget);
+    expect(find.text('Electrodes OK'), findsOneWidget);
+    expect(find.textContaining('slower'), findsWidgets);
     await tester.tap(find.text('End set'));
     await tester.pumpAndSettle();
 

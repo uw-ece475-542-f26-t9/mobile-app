@@ -53,34 +53,6 @@ class RepFeatures {
   /// (EMG per unit speed) / baseline. A tiring muscle needs more
   /// activation for the same movement, so this climbs with fatigue.
   final double emgPerVelocityRatio;
-
-  /// Inputs to the trained model, in this order. The training script
-  /// (tools/train_fatigue_model.py) uses the same names.
-  Map<String, double> get modelInputs => {
-    'rep_index': repIndex.toDouble(),
-    'velocity_loss': velocityLoss,
-    'duration_ratio': durationRatio,
-    'rom_ratio': romRatio,
-    'emg_ratio': emgRatio,
-    'emg_per_velocity_ratio': emgPerVelocityRatio,
-  };
-
-  Map<String, Object> toJson() => {
-    'rep_index': repIndex,
-    'duration_s': _round(durationS),
-    'rom_deg': _round(romDeg),
-    'peak_gyro_dps': _round(peakGyroDps),
-    'mean_gyro_dps': _round(meanGyroDps),
-    'emg_rms_mean_mv': _round(emgRmsMeanMv),
-    'emg_rms_peak_mv': _round(emgRmsPeakMv),
-    'velocity_loss': _round(velocityLoss),
-    'duration_ratio': _round(durationRatio),
-    'rom_ratio': _round(romRatio),
-    'emg_ratio': _round(emgRatio),
-    'emg_per_velocity_ratio': _round(emgPerVelocityRatio),
-  };
-
-  static double _round(double v) => (v * 10000).roundToDouble() / 10000;
 }
 
 /// Turns the raw streams of one set into [RepFeatures], one per rep.

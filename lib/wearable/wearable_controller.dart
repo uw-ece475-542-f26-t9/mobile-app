@@ -60,6 +60,8 @@ class WearableController extends ChangeNotifier {
   static final _imuCharGuid = Guid(WearableProtocol.imuCharUuid);
   static final _emgCharGuid = Guid(WearableProtocol.emgCharUuid);
   static final _repCharGuid = Guid(WearableProtocol.repCharUuid);
+  static final _controlCharGuid = Guid(WearableProtocol.controlCharUuid);
+  static final _liftCharGuid = Guid(WearableProtocol.liftCharUuid);
 
   /// Seconds of EMG snapshots kept for the live chart.
   static const emgWindow = 10;
@@ -73,10 +75,13 @@ class WearableController extends ChangeNotifier {
   ImuSample? _latest;
   final List<EmgSnapshot> _emgHistory = [];
   RepUpdate? _lastRepUpdate;
+  BluetoothCharacteristic? _controlChar;
+  bool? _exercising;
 
   final _samples = StreamController<ImuSample>.broadcast();
   final _emg = StreamController<EmgSnapshot>.broadcast();
   final _reps = StreamController<RepUpdate>.broadcast();
+  final _lifts = StreamController<LiftUpdate>.broadcast();
   final _demo = DemoWearable();
   final _subs = <StreamSubscription<dynamic>>[];
   StreamSubscription<List<ScanResult>>? _scanSub;
@@ -105,9 +110,24 @@ class WearableController extends ChangeNotifier {
   /// The wearable's rep count as of its latest update.
   RepUpdate? get lastRepUpdate => _lastRepUpdate;
 
+  /// Whether the wearable takes start / stop commands (firmware with the
+  /// idle state). Older firmware streams all the time.
+  bool get canControl => _controlChar != null;
+
+  /// The wearable's own state: true exercising, false idle (sensors off),
+  /// null if it doesn't say.
+  bool? get exercising => _exercising;
+
+  /// Whether the wearable starts its own set (and lift count) when the app
+  /// starts one. Older firmware counts reps since it booted.
+  bool get countsPerSet => canControl || isDemo;
+
   Stream<ImuSample> get samples => _samples.stream;
   Stream<EmgSnapshot> get emg => _emg.stream;
   Stream<RepUpdate> get reps => _reps.stream;
+
+  /// The on-device model's measurements of each lift.
+  Stream<LiftUpdate> get lifts => _lifts.stream;
 
   Future<void> scan() async {
     if (_status != LinkStatus.disconnected) return;
@@ -194,6 +214,8 @@ class WearableController extends ChangeNotifier {
       final imuChar = find(_imuCharGuid);
       final emgChar = find(_emgCharGuid);
       final repChar = find(_repCharGuid);
+      final controlChar = find(_controlCharGuid);
+      final liftChar = find(_liftCharGuid);
       if (imuChar == null || emgChar == null || repChar == null) {
         throw 'This device is not running the Team 9 firmware.';
       }
@@ -213,6 +235,17 @@ class WearableController extends ChangeNotifier {
       // Notifications only come with new reps, so read where the count is
       // now; the value arrives through the listener above.
       await repChar.read();
+      if (liftChar != null) {
+        await _subscribe(device, liftChar, (bytes) {
+          final lift = LiftUpdate.fromPacket(bytes);
+          if (lift != null) _lifts.add(lift);
+        });
+      }
+      if (controlChar != null) {
+        await _subscribe(device, controlChar, _onControlState);
+        await controlChar.read();
+        _controlChar = controlChar;
+      }
 
       _subs.add(
         device.connectionState.listen((state) {
@@ -253,7 +286,8 @@ class WearableController extends ChangeNotifier {
     _subs
       ..add(_demo.samples.listen(_onSample))
       ..add(_demo.emg.listen(_onEmg))
-      ..add(_demo.reps.listen(_onReps));
+      ..add(_demo.reps.listen(_onReps))
+      ..add(_demo.lifts.listen(_lifts.add));
     _demo.start();
     _connected = const FoundWearable(
       id: 'demo',
@@ -271,9 +305,30 @@ class WearableController extends ChangeNotifier {
     _teardown();
   }
 
-  /// Tells the wearable a set started or ended. The demo uses this to begin
-  /// curling; the real firmware has no command for it yet.
-  void setActive(bool active) => _demo.setActive(active);
+  /// Tells the wearable a set started or ended. The real wearable wakes its
+  /// sensors and starts a set for its model on start, and idles on stop;
+  /// the demo begins or stops curling.
+  Future<void> setActive(bool active) async {
+    _demo.setActive(active);
+    final control = _controlChar;
+    if (control == null) return;
+    try {
+      await control.write([
+        active ? WearableProtocol.controlStart : WearableProtocol.controlStop,
+      ]);
+    } catch (e) {
+      _error =
+          'Could not ${active ? 'start' : 'stop'} the wearable: '
+          '${_describe(e)}';
+      notifyListeners();
+    }
+  }
+
+  void _onControlState(List<int> bytes) {
+    if (bytes.isEmpty) return;
+    _exercising = bytes[0] == WearableProtocol.controlStart;
+    notifyListeners();
+  }
 
   void _onSample(ImuSample sample) {
     _latest = sample;
@@ -316,6 +371,8 @@ class WearableController extends ChangeNotifier {
     _latest = null;
     _emgHistory.clear();
     _lastRepUpdate = null;
+    _controlChar = null;
+    _exercising = null;
     _connected = null;
     _setStatus(LinkStatus.disconnected);
   }
@@ -342,6 +399,7 @@ class WearableController extends ChangeNotifier {
     _samples.close();
     _emg.close();
     _reps.close();
+    _lifts.close();
     super.dispose();
   }
 }
