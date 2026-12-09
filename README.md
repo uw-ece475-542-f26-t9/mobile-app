@@ -36,8 +36,8 @@ The app has four parts:
    live sensor data. **No hardware? Try the demo wearable** simulates a set,
    so you can work on the UI without the ESP32.
 3. **Home, Workout and History tabs.**
-   - **Home** shows device status, a **Start a set** shortcut, this week's
-     activity, and your most recent sets.
+   - **Home** shows device status and battery, a **Start a set** shortcut,
+     this week's activity, and your most recent sets.
    - **Workout** runs a set. **Start** wakes the wearable (it idles with its
      sensors off between sets) and **End set** puts it back to sleep. During
      the set it shows what the wearable's on-device fatigue model (model v1)
@@ -49,7 +49,8 @@ The app has four parts:
      wearable is connected.
    - **History** lists every saved set with its reps and duration.
 4. **Connection chip.** The chip in the top-right corner shows whether the
-   wearable is connected. Tap it to reconnect or disconnect.
+   wearable is connected, and its battery level (red when low). Tap it to
+   reconnect or disconnect.
 
 > **Note:** the fatigue model runs on the wearable (the embedded repo's
 > model v1); the app shows its output. With older firmware that has no
@@ -365,6 +366,24 @@ it connects, and a set's reps are the ones counted after you tap **Start**.
 The IMU has to be on the forearm; on the upper arm it barely moves during a
 curl.
 
+**Battery** (`45355fed-a1e1-4bd6-b0ea-e630d8626fb2`, read, notify), 8 bytes.
+The wearable reads its battery every 5 s while it idles and sends a packet
+after each reading. It can't read the battery during a set, so the level can
+be one set old. The app also reads it once when it connects:
+
+| Bytes | Type   | Field     | Units                                                      |
+| ----- | ------ | --------- | ---------------------------------------------------------- |
+| 0–3   | uint32 | timestamp | ms since boot, when it was read                            |
+| 4–5   | uint16 | voltage   | mV, smoothed; 0 before the first reading                   |
+| 6     | uint8  | charge    | 0–100 %, `0xFF` before the first reading                   |
+| 7     | uint8  | flags     | bit 0 low (10 % or under), bit 1 on USB, bit 2 turning off |
+
+The charge is a rough estimate from a typical LiPo voltage curve, and 0 % is
+where the wearable turns itself off (3.3 V). On USB the level reads the
+charger, so the app shows **USB** instead of a percentage. When the battery
+runs flat the wearable sends one last packet with the turning-off flag, then
+cuts its own power, and the app says so instead of "connection lost".
+
 These constants live in
 [`lib/wearable/protocol.dart`](lib/wearable/protocol.dart). **If you change
 the UUIDs or packet format in the firmware, change them there too.** The
@@ -424,11 +443,13 @@ lib/
 │   ├── workout_controller.dart Set state, reps, the wearable model's lifts
 │   └── history_store.dart      Saves sets on the device (shared_preferences)
 └── widgets/
+    ├── battery_indicator.dart  The wearable's battery icon, label and sentence
     ├── charts.dart             Fatigue ring, motion/EMG line, bar charts
     └── tiles.dart              Stat tile and set row shared by Home and History
 test/
+├── battery_indicator_test.dart Battery labels, icons and the low color
 ├── fatigue_test.dart           Features and the velocity-loss fallback
-├── protocol_test.dart          Rep packet decoding, with and without model v1
+├── protocol_test.dart          Rep packet decoding, with and without model v1; battery packets
 ├── wearable_test.dart          Packet decoding and scan filtering
 └── widget_test.dart            End-to-end UI flow using the demo wearable
 ```

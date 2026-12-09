@@ -20,6 +20,10 @@ class WearableProtocol {
   /// The on-device model's measurements of each lift ([LiftUpdate]).
   static const liftCharUuid = 'd1cb6c95-991f-4973-8bdf-d257c69b0c1c';
   static const liftPacketLength = 19;
+
+  /// The wearable's battery ([BatteryStatus]).
+  static const batteryCharUuid = '45355fed-a1e1-4bd6-b0ea-e630d8626fb2';
+  static const batteryPacketLength = 8;
   static const imuRateHz = 50;
   static const imuPacketLength = 16;
 
@@ -315,6 +319,67 @@ class LiftUpdate {
       speedLoss: i(13, 1000),
       topChangeDeg: i(15, 10),
       tremorRatio: u(17, 1000),
+    );
+  }
+}
+
+/// The wearable's battery. The wearable reads it every 5 s while it idles
+/// and sends it after each reading; the app also reads it once on
+/// connecting. The wearable can't read it during a set, so the level can be
+/// one set old.
+class BatteryStatus {
+  const BatteryStatus({
+    required this.timestampMs,
+    this.volts,
+    this.percent,
+    this.low = false,
+    this.usb = false,
+    this.turningOff = false,
+  });
+
+  /// Milliseconds since the ESP32 booted, when it read the battery.
+  final int timestampMs;
+
+  /// Battery voltage (smoothed), or null before the wearable's first
+  /// reading.
+  final double? volts;
+
+  /// Charge left, 0-100, or null before the first reading. An estimate from
+  /// a typical LiPo voltage curve, so only roughly right. 0 is where the
+  /// wearable turns itself off (3.3 V).
+  final int? percent;
+
+  /// 10 % or under: time to charge it.
+  final bool low;
+
+  /// A computer is on the wearable's USB port. It runs from USB then, and
+  /// the level reads the charger, so it reads high.
+  final bool usb;
+
+  /// The battery is flat and the wearable is turning its power off: the
+  /// last packet before it disconnects.
+  final bool turningOff;
+
+  /// Decodes the 8-byte little-endian packet (see sendBattery() in the
+  /// firmware):
+  ///   [0..3]  uint32 when it was read (ms since boot)
+  ///   [4..5]  uint16 battery voltage (mV), 0 before the first reading
+  ///   [6]     uint8  charge 0-100 %, 0xFF before the first reading
+  ///   [7]     flags: bit 0 low, bit 1 on USB, bit 2 turning off
+  /// Returns null if the packet is too short.
+  static BatteryStatus? fromPacket(List<int> bytes) {
+    if (bytes.length < WearableProtocol.batteryPacketLength) return null;
+    final data = ByteData.sublistView(Uint8List.fromList(bytes));
+    final mv = data.getUint16(4, Endian.little);
+    final percent = bytes[6];
+    final flags = bytes[7];
+    return BatteryStatus(
+      timestampMs: data.getUint32(0, Endian.little),
+      volts: mv == 0 ? null : mv / 1000,
+      percent: percent > 100 ? null : percent,
+      low: flags & 1 != 0,
+      usb: flags & 2 != 0,
+      turningOff: flags & 4 != 0,
     );
   }
 }

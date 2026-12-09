@@ -66,5 +66,40 @@ void main() {
 
   test('a short packet is rejected', () {
     expect(RepUpdate.fromPacket([1, 2, 3]), isNull);
+    expect(BatteryStatus.fromPacket([1, 0, 0, 0, ...u16(3950), 70]), isNull);
+  });
+
+  test('a battery packet', () {
+    final b = BatteryStatus.fromPacket([
+      0x10,
+      0x27,
+      0,
+      0,
+      ...u16(3954),
+      71,
+      0,
+    ])!;
+    expect(b.timestampMs, 10000);
+    expect(b.volts, closeTo(3.954, 1e-9));
+    expect(b.percent, 71);
+    expect(b.low || b.usb || b.turningOff, isFalse);
+  });
+
+  test('a battery packet before the first reading', () {
+    final b = BatteryStatus.fromPacket([0, 0, 0, 0, ...u16(0), 0xFF, 0])!;
+    expect(b.volts, isNull);
+    expect(b.percent, isNull);
+  });
+
+  test('battery flags: low, on USB, turning off', () {
+    final low = BatteryStatus.fromPacket([1, 0, 0, 0, ...u16(3290), 0, 1 | 4])!;
+    expect(low.percent, 0);
+    expect(low.low, isTrue);
+    expect(low.turningOff, isTrue);
+    expect(low.usb, isFalse);
+
+    final usb = BatteryStatus.fromPacket([1, 0, 0, 0, ...u16(4180), 99, 2])!;
+    expect(usb.usb, isTrue);
+    expect(usb.low || usb.turningOff, isFalse);
   });
 }

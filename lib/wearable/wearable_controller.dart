@@ -64,6 +64,12 @@ class WearableController extends ChangeNotifier {
   static final _repCharGuid = Guid(WearableProtocol.repCharUuid);
   static final _controlCharGuid = Guid(WearableProtocol.controlCharUuid);
   static final _liftCharGuid = Guid(WearableProtocol.liftCharUuid);
+  static final _batteryCharGuid = Guid(WearableProtocol.batteryCharUuid);
+
+  /// Shown when the wearable disconnects after saying it's turning off.
+  static const batteryOffMessage =
+      'The wearable turned itself off because its battery is flat. Charge '
+      'it, then press its power button to turn it back on.';
 
   LinkStatus _status = LinkStatus.disconnected;
   List<FoundWearable> _found = const [];
@@ -71,6 +77,7 @@ class WearableController extends ChangeNotifier {
   FoundWearable? _connected;
   String? _error;
   RepUpdate? _lastRepUpdate;
+  BatteryStatus? _battery;
   BluetoothCharacteristic? _controlChar;
   bool? _exercising;
 
@@ -95,6 +102,10 @@ class WearableController extends ChangeNotifier {
 
   /// The wearable's rep count as of its latest update.
   RepUpdate? get lastRepUpdate => _lastRepUpdate;
+
+  /// The wearable's battery as of its latest update, or null if it hasn't
+  /// sent one (older firmware has no battery reading).
+  BatteryStatus? get battery => _battery;
 
   /// Whether the wearable takes start / stop commands (firmware with the
   /// idle state). Older firmware streams all the time.
@@ -209,6 +220,7 @@ class WearableController extends ChangeNotifier {
       final repChar = find(_repCharGuid);
       final controlChar = find(_controlCharGuid);
       final liftChar = find(_liftCharGuid);
+      final batteryChar = find(_batteryCharGuid);
       if (imuChar == null || emgChar == null || repChar == null) {
         throw 'This device is not running the Team 9 firmware.';
       }
@@ -239,13 +251,23 @@ class WearableController extends ChangeNotifier {
         await controlChar.read();
         _controlChar = controlChar;
       }
+      if (batteryChar != null) {
+        await _subscribe(device, batteryChar, (bytes) {
+          final status = BatteryStatus.fromPacket(bytes);
+          if (status != null) _onBattery(status);
+        });
+        // Read the level now rather than wait up to 5 s for the next one.
+        await batteryChar.read();
+      }
 
       _subs.add(
         device.connectionState.listen((state) {
           if (state == BluetoothConnectionState.disconnected &&
               _status == LinkStatus.connected) {
             if (!_userDisconnect) {
-              _error = 'Connection to the wearable was lost.';
+              _error = _battery?.turningOff == true
+                  ? batteryOffMessage
+                  : 'Connection to the wearable was lost.';
             }
             _teardown();
           }
@@ -279,7 +301,8 @@ class WearableController extends ChangeNotifier {
       ..add(_demo.samples.listen(_samples.add))
       ..add(_demo.emg.listen(_emg.add))
       ..add(_demo.reps.listen(_onReps))
-      ..add(_demo.lifts.listen(_lifts.add));
+      ..add(_demo.lifts.listen(_lifts.add))
+      ..add(_demo.battery.listen(_onBattery));
     _demo.start();
     _connected = const FoundWearable(
       id: 'demo',
@@ -321,6 +344,11 @@ class WearableController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _onBattery(BatteryStatus status) {
+    _battery = status;
+    notifyListeners();
+  }
+
   void _onReps(RepUpdate update) {
     _lastRepUpdate = update;
     _reps.add(update);
@@ -334,6 +362,7 @@ class WearableController extends ChangeNotifier {
     _subs.clear();
     _demo.stop();
     _lastRepUpdate = null;
+    _battery = null;
     _controlChar = null;
     _exercising = null;
     _connected = null;

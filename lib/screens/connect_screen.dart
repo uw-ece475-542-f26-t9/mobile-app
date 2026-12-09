@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../wearable/protocol.dart';
 import '../wearable/wearable_controller.dart';
+import '../widgets/battery_indicator.dart';
 
 /// Full-screen page for pairing with the wearable. Shown after the splash
 /// during onboarding, and again from inside the app to manage the device.
@@ -122,6 +123,7 @@ class _StatusCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final connected = wearable.isConnected;
+    final battery = connected ? wearable.battery : null;
 
     final (
       Widget icon,
@@ -183,6 +185,20 @@ class _StatusCard extends StatelessWidget {
               color: foreground.withValues(alpha: 0.8),
             ),
           ),
+          if (battery != null) ...[
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(batteryIcon(battery), size: 18, color: foreground),
+                const SizedBox(width: 6),
+                Text(
+                  batteryDescription(battery),
+                  style: text.bodyMedium?.copyWith(color: foreground),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 20),
           SizedBox(
             width: double.infinity,

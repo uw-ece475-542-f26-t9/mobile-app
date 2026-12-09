@@ -6,6 +6,7 @@ import 'screens/home_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/workout_screen.dart';
 import 'wearable/wearable_controller.dart';
+import 'widgets/battery_indicator.dart';
 import 'workout/workout_controller.dart';
 
 void main() {
@@ -150,7 +151,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-/// Always-visible connection state in the app bar; tap to manage the device.
+/// Always-visible connection state and battery in the app bar; tap to manage
+/// the device.
 class _ConnectionChip extends StatelessWidget {
   const _ConnectionChip({required this.wearable, required this.onTap});
 
@@ -169,10 +171,20 @@ class _ConnectionChip extends StatelessWidget {
           LinkStatus.connecting => (scheme.tertiary, 'Connecting'),
           LinkStatus.disconnected => (scheme.outline, 'Offline'),
         };
+        final battery = wearable.isConnected ? wearable.battery : null;
         return ActionChip(
           onPressed: onTap,
           avatar: Icon(Icons.circle, size: 10, color: color),
-          label: Text(label),
+          label: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(label),
+              if (battery != null) ...[
+                const SizedBox(width: 8),
+                BatteryIndicator(battery: battery, size: 14),
+              ],
+            ],
+          ),
           side: BorderSide(color: color.withValues(alpha: 0.5)),
         );
       },

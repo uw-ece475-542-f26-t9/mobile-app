@@ -7,17 +7,19 @@ import 'protocol.dart';
 /// ESP32. It idles until a set starts, then streams bicep-curl motion that
 /// slows down and shortens as simulated fatigue builds, EMG snapshots that
 /// rise with each curl, and lift and rep updates shaped like the on-device
-/// model's (model v1). Every number is made up to look plausible; none of
-/// it comes from the real model.
+/// model's (model v1), and a battery that runs down slowly. Every number is
+/// made up to look plausible; none of it comes from the real model.
 class DemoWearable {
   static const _failureReps = 12;
   static const _baselineLifts = 3;
   static const _warnSeconds = 5.5;
+  static const _batteryStartPercent = 76;
 
   final _samples = StreamController<ImuSample>.broadcast();
   final _emg = StreamController<EmgSnapshot>.broadcast();
   final _reps = StreamController<RepUpdate>.broadcast();
   final _lifts = StreamController<LiftUpdate>.broadcast();
+  final _battery = StreamController<BatteryStatus>.broadcast();
   final _random = Random();
 
   Timer? _timer;
@@ -34,8 +36,10 @@ class DemoWearable {
   Stream<EmgSnapshot> get emg => _emg.stream;
   Stream<RepUpdate> get reps => _reps.stream;
   Stream<LiftUpdate> get lifts => _lifts.stream;
+  Stream<BatteryStatus> get battery => _battery.stream;
 
   void start() {
+    if (_timer == null) _sendBattery();
     _timer ??= Timer.periodic(
       const Duration(milliseconds: 1000 ~/ WearableProtocol.imuRateHz),
       (_) => _tick(),
@@ -107,6 +111,9 @@ class DemoWearable {
         _sendLift(progress, periodS, romDeg, noise);
       }
     }
+
+    // Like the wearable: a battery reading every 5 s, only while idle.
+    if (!_active && _clockMs % 5000 == 0) _sendBattery();
 
     if (_clockMs % (1000 ~/ WearableProtocol.emgSnapshotHz) == 0) {
       // Made-up levels, not measured ones: a few mV of noise at rest, ~100+
@@ -200,11 +207,25 @@ class DemoWearable {
     );
   }
 
+  /// Starts at [_batteryStartPercent] and loses 1 % a minute.
+  void _sendBattery() {
+    final percent = max(0, _batteryStartPercent - _clockMs ~/ 60000);
+    _battery.add(
+      BatteryStatus(
+        timestampMs: _clockMs,
+        volts: 3.3 + 0.009 * percent,
+        percent: percent,
+        low: percent <= 10,
+      ),
+    );
+  }
+
   void dispose() {
     stop();
     _samples.close();
     _emg.close();
     _reps.close();
     _lifts.close();
+    _battery.close();
   }
 }

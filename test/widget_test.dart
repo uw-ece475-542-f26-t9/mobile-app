@@ -22,11 +22,14 @@ void main() {
     await tester.tap(find.text('No hardware? Try the demo wearable'));
     await tester.pump();
     expect(find.text('Connected'), findsOneWidget);
+    expect(find.text('Battery 76%'), findsOneWidget);
 
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     expect(find.text('Ready for some curls?'), findsOneWidget);
     expect(find.text('This week'), findsOneWidget);
+    // The battery, in the app bar and on the device card.
+    expect(find.text('76%'), findsNWidgets(2));
 
     await tester.tap(find.text('Start a set'));
     await tester.pumpAndSettle();
