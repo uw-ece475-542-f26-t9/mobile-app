@@ -1,10 +1,7 @@
-import 'dart:math';
-
 import 'package:flutter/material.dart';
 
 import '../wearable/protocol.dart';
 import '../wearable/wearable_controller.dart';
-import '../widgets/charts.dart';
 
 /// Full-screen page for pairing with the wearable. Shown after the splash
 /// during onboarding, and again from inside the app to manage the device.
@@ -85,10 +82,6 @@ class _ConnectBody extends StatelessWidget {
               const SizedBox(height: 24),
               _NearbyList(wearable: wearable),
             ],
-            if (wearable.isConnected) ...[
-              const SizedBox(height: 16),
-              _LiveSensorCard(wearable: wearable),
-            ],
             if (status == LinkStatus.disconnected) ...[
               const SizedBox(height: 24),
               Center(
@@ -155,7 +148,7 @@ class _StatusCard extends StatelessWidget {
         'Connected',
         wearable.isDemo
             ? 'Demo wearable · simulated data'
-            : '${wearable.connected!.name} · ${wearable.sampleRate} Hz',
+            : wearable.connected!.name,
       ),
     };
 
@@ -358,159 +351,5 @@ class _SignalIcon extends StatelessWidget {
         ? Icons.signal_cellular_alt_2_bar
         : Icons.signal_cellular_alt_1_bar;
     return Icon(icon);
-  }
-}
-
-class _LiveSensorCard extends StatelessWidget {
-  const _LiveSensorCard({required this.wearable});
-
-  final WearableController wearable;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    final s = wearable.latest;
-    final r = wearable.lastRepUpdate;
-    String f(double? v, int digits) => v?.toStringAsFixed(digits) ?? '–';
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text('Sensor check', style: text.titleMedium),
-                const Spacer(),
-                Text('IMU ${wearable.sampleRate} Hz', style: text.bodySmall),
-              ],
-            ),
-            if (wearable.exercising == false) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(
-                    Icons.bedtime,
-                    size: 16,
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      'The wearable is idle to save battery. Its sensors '
-                      'turn on when you start a set.',
-                      style: text.bodySmall,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 12),
-            _AxisRow(
-              label: 'Accel (g)',
-              values: [f(s?.ax, 2), f(s?.ay, 2), f(s?.az, 2)],
-            ),
-            const SizedBox(height: 8),
-            _AxisRow(
-              label: 'Gyro (°/s)',
-              values: [f(s?.gx, 0), f(s?.gy, 0), f(s?.gz, 0)],
-            ),
-            const SizedBox(height: 8),
-            // Curl here to check the rep counter without starting a set.
-            _AxisRow(
-              label: 'Reps',
-              names: const ['total', 'range'],
-              values: [
-                r?.reps.toString() ?? '–',
-                r == null || r.reps == 0 ? '–' : '${r.romDeg.round()}°',
-              ],
-            ),
-            const SizedBox(height: 12),
-            _EmgCheck(wearable: wearable),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The latest EMG snapshot over a chart of recent RMS. Redraws on every
-/// snapshot (10 Hz) rather than with the rest of the card, so flexing shows
-/// up right away.
-class _EmgCheck extends StatelessWidget {
-  const _EmgCheck({required this.wearable});
-
-  final WearableController wearable;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return StreamBuilder<EmgSnapshot>(
-      stream: wearable.emg,
-      builder: (context, _) {
-        final e = wearable.latestEmg;
-        final rms = [for (final s in wearable.emgHistory) s.rmsMv.toDouble()];
-        String f(int? v) => v?.toString() ?? '–';
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _AxisRow(
-              label: 'EMG (mV)',
-              names: const ['rms', 'min', 'max'],
-              values: [f(e?.rmsMv), f(e?.minMv), f(e?.maxMv)],
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 64,
-              // Scale to the biggest recent value, but not below 50 mV so
-              // resting noise stays near the bottom.
-              child: MotionLine(
-                values: rms,
-                range: rms.fold(50, max),
-                signed: false,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Muscle activity (RMS), last ${WearableController.emgWindow} s',
-              style: text.bodySmall,
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _AxisRow extends StatelessWidget {
-  const _AxisRow({
-    required this.label,
-    required this.values,
-    this.names = const ['x', 'y', 'z'],
-  });
-
-  final String label;
-  final List<String> values;
-
-  /// Shown before each value.
-  final List<String> names;
-
-  @override
-  Widget build(BuildContext context) {
-    final text = Theme.of(context).textTheme;
-    return Row(
-      children: [
-        SizedBox(width: 84, child: Text(label, style: text.bodySmall)),
-        for (final (i, v) in values.indexed)
-          Expanded(
-            child: Text(
-              '${names[i]} $v',
-              style: text.bodyMedium?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-      ],
-    );
   }
 }

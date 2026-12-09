@@ -376,9 +376,8 @@ To connect:
    for a couple of seconds after it boots so it can learn the gyro's bias.
 2. In the app, tap **Connect**. Devices running our firmware appear under
    **Nearby wearables**; tap **Connect** next to one.
-3. The status card turns green and **Sensor check** shows the IMU at about
-   50 Hz. Curl and the **Reps** total goes up; flex your biceps and the muscle
-   activity line jumps.
+3. The status card turns green. The wearable stays idle to save battery
+   until you tap **Start** on the workout screen, which wakes its sensors.
 
 Things to know:
 

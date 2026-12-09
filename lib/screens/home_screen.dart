@@ -151,7 +151,7 @@ class _DeviceCard extends StatelessWidget {
           connected
               ? (wearable.isDemo
                     ? 'Connected · simulated data'
-                    : 'Connected · ${wearable.sampleRate} Hz')
+                    : 'Connected')
               : 'Tap to connect',
         ),
         trailing: const Icon(Icons.chevron_right),

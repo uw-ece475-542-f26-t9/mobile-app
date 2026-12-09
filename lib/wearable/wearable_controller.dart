@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import 'demo_wearable.dart';
+import 'forget_stale_wearables_stub.dart'
+    if (dart.library.io) 'forget_stale_wearables.dart';
 import 'protocol.dart';
 
 enum LinkStatus { disconnected, scanning, connecting, connected }
@@ -63,17 +65,11 @@ class WearableController extends ChangeNotifier {
   static final _controlCharGuid = Guid(WearableProtocol.controlCharUuid);
   static final _liftCharGuid = Guid(WearableProtocol.liftCharUuid);
 
-  /// Seconds of EMG snapshots kept for the live chart.
-  static const emgWindow = 10;
-
   LinkStatus _status = LinkStatus.disconnected;
   List<FoundWearable> _found = const [];
   bool _scanFinished = false;
   FoundWearable? _connected;
   String? _error;
-  int _sampleRate = 0;
-  ImuSample? _latest;
-  final List<EmgSnapshot> _emgHistory = [];
   RepUpdate? _lastRepUpdate;
   BluetoothCharacteristic? _controlChar;
   bool? _exercising;
@@ -85,8 +81,6 @@ class WearableController extends ChangeNotifier {
   final _demo = DemoWearable();
   final _subs = <StreamSubscription<dynamic>>[];
   StreamSubscription<List<ScanResult>>? _scanSub;
-  Timer? _rateTimer;
-  int _samplesThisSecond = 0;
   bool _userDisconnect = false;
 
   LinkStatus get status => _status;
@@ -98,14 +92,6 @@ class WearableController extends ChangeNotifier {
   bool get isConnected => _status == LinkStatus.connected;
   bool get isDemo => isConnected && _connected?.device == null;
   String? get error => _error;
-
-  /// IMU samples received in the last second.
-  int get sampleRate => _sampleRate;
-  ImuSample? get latest => _latest;
-
-  /// EMG snapshots from the last [emgWindow] seconds, oldest first.
-  List<EmgSnapshot> get emgHistory => _emgHistory;
-  EmgSnapshot? get latestEmg => _emgHistory.lastOrNull;
 
   /// The wearable's rep count as of its latest update.
   RepUpdate? get lastRepUpdate => _lastRepUpdate;
@@ -141,6 +127,13 @@ class WearableController extends ChangeNotifier {
         throw 'Bluetooth LE is not available on this device.';
       }
       if (!kIsWeb) await _ensureAdapterOn();
+
+      // Linux: BlueZ's saved entry for the wearable would hide it from the
+      // scan (see forget_stale_wearables.dart). Best effort: if it fails,
+      // scan anyway.
+      await forgetStaleWearables(WearableProtocol.serviceUuid)
+          .timeout(const Duration(seconds: 3))
+          .catchError((_) {});
 
       await _scanSub?.cancel();
       _scanSub = FlutterBluePlus.onScanResults.listen((results) {
@@ -222,11 +215,11 @@ class WearableController extends ChangeNotifier {
 
       await _subscribe(device, imuChar, (bytes) {
         final sample = ImuSample.fromPacket(bytes);
-        if (sample != null) _onSample(sample);
+        if (sample != null) _samples.add(sample);
       });
       await _subscribe(device, emgChar, (bytes) {
         final snapshot = EmgSnapshot.fromPacket(bytes);
-        if (snapshot != null) _onEmg(snapshot);
+        if (snapshot != null) _emg.add(snapshot);
       });
       await _subscribe(device, repChar, (bytes) {
         final update = RepUpdate.fromPacket(bytes);
@@ -260,7 +253,6 @@ class WearableController extends ChangeNotifier {
       );
 
       _connected = wearable;
-      _startRateTimer();
       _setStatus(LinkStatus.connected);
     } catch (e) {
       _error = _describe(e);
@@ -284,8 +276,8 @@ class WearableController extends ChangeNotifier {
     if (_status == LinkStatus.connected) return;
     _error = null;
     _subs
-      ..add(_demo.samples.listen(_onSample))
-      ..add(_demo.emg.listen(_onEmg))
+      ..add(_demo.samples.listen(_samples.add))
+      ..add(_demo.emg.listen(_emg.add))
       ..add(_demo.reps.listen(_onReps))
       ..add(_demo.lifts.listen(_lifts.add));
     _demo.start();
@@ -294,7 +286,6 @@ class WearableController extends ChangeNotifier {
       name: 'Demo wearable',
       rssi: -40,
     );
-    _startRateTimer();
     _setStatus(LinkStatus.connected);
   }
 
@@ -330,33 +321,10 @@ class WearableController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _onSample(ImuSample sample) {
-    _latest = sample;
-    _samplesThisSecond++;
-    _samples.add(sample);
-  }
-
-  void _onEmg(EmgSnapshot snapshot) {
-    _emgHistory.add(snapshot);
-    const maxSnapshots = emgWindow * WearableProtocol.emgSnapshotHz;
-    if (_emgHistory.length > maxSnapshots) _emgHistory.removeAt(0);
-    _emg.add(snapshot);
-  }
-
   void _onReps(RepUpdate update) {
     _lastRepUpdate = update;
     _reps.add(update);
     notifyListeners();
-  }
-
-  void _startRateTimer() {
-    _rateTimer?.cancel();
-    _samplesThisSecond = 0;
-    _rateTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _sampleRate = _samplesThisSecond;
-      _samplesThisSecond = 0;
-      notifyListeners();
-    });
   }
 
   void _teardown() {
@@ -365,11 +333,6 @@ class WearableController extends ChangeNotifier {
     }
     _subs.clear();
     _demo.stop();
-    _rateTimer?.cancel();
-    _rateTimer = null;
-    _sampleRate = 0;
-    _latest = null;
-    _emgHistory.clear();
     _lastRepUpdate = null;
     _controlChar = null;
     _exercising = null;
