@@ -54,6 +54,7 @@ void main() {
     expect(find.text('0'), findsNothing);
     expect(find.text('Learning'), findsNothing);
     expect(find.text('FORM BREAKS DOWN IN'), findsOneWidget);
+    expect(find.text('Your arm'), findsOneWidget);
     expect(find.text('Your form'), findsOneWidget);
     expect(find.text('Electrodes OK'), findsOneWidget);
     expect(find.textContaining('slower'), findsWidgets);

@@ -10,8 +10,21 @@ import '../wearable/protocol.dart';
 import '../wearable/wearable_controller.dart';
 import 'history_store.dart';
 
-/// How close the lifter is to the safe end of the set.
-enum SetAdvice { keepGoing, almostDone, stop }
+/// How close the lifter is to the safe end of the set. With the wearable's
+/// model: its 2-rep warning, its 1-rep warning, then stop on the lift after
+/// that (the same steps the wearable buzzes for).
+enum SetAdvice { keepGoing, almostDone, lastRep, stop }
+
+/// The forearm as the wearable's model sees it right now.
+class ArmPose {
+  const ArmPose(this.angleDeg, this.direction);
+
+  /// From hanging: 0 hanging straight, ~135 at the top of a curl.
+  final double angleDeg;
+
+  /// +1 lifting, -1 lowering, 0 neither.
+  final int direction;
+}
 
 /// One lift as the wearable's on-device model (model v1) reported it.
 class BoardLift {
@@ -45,8 +58,13 @@ class WorkoutController extends ChangeNotifier {
     _loadHistory();
   }
 
-  /// Seconds of arm motion kept for the live chart.
+  /// Seconds of arm motion (and arm angle) kept for the live charts.
   static const motionWindow = 4;
+
+  /// The forearm's angle from the wearable's model, every IMU sample (null
+  /// until the model has found the arm hanging). Its own notifier, so the
+  /// arm animation redraws at the full 50 Hz without the rest of the screen.
+  final ValueNotifier<ArmPose?> arm = ValueNotifier(null);
 
   final WearableController wearable;
   final HistoryStore _store;
@@ -61,6 +79,8 @@ class WorkoutController extends ChangeNotifier {
   double? _lastRomDeg;
   List<WorkoutSet> _history = const [];
   final List<double> _motion = [];
+  final List<double> _angles = [];
+  bool _hasAngle = false;
   int _sinceRedraw = 0;
 
   RepFeatureExtractor _extractor = RepFeatureExtractor();
@@ -80,6 +100,12 @@ class WorkoutController extends ChangeNotifier {
 
   /// How fast the forearm is turning (deg/s), oldest first.
   List<double> get motion => _motion;
+
+  /// The model's forearm angle (deg from hanging), oldest first.
+  List<double> get angles => _angles;
+
+  /// Whether the wearable sends the model's forearm angle.
+  bool get hasAngle => _hasAngle;
 
   /// Newest first.
   List<WorkoutSet> get history => _history;
@@ -109,7 +135,8 @@ class WorkoutController extends ChangeNotifier {
   SetAdvice get advice {
     final board = _board;
     if (board != null) {
-      if (board.warn1) return SetAdvice.stop;
+      if (board.stop) return SetAdvice.stop;
+      if (board.warn1) return SetAdvice.lastRep;
       if (board.warn2) return SetAdvice.almostDone;
       return SetAdvice.keepGoing;
     }
@@ -134,6 +161,9 @@ class WorkoutController extends ChangeNotifier {
     _reps = 0;
     _lastRomDeg = null;
     _motion.clear();
+    _angles.clear();
+    _hasAngle = false;
+    arm.value = null;
     _extractor = RepFeatureExtractor();
     _fatigue = null;
     _peakFatigue = null;
@@ -181,6 +211,13 @@ class WorkoutController extends ChangeNotifier {
     _motion.add(sqrt(s.gx * s.gx + s.gy * s.gy + s.gz * s.gz));
     const maxPoints = motionWindow * WearableProtocol.imuRateHz;
     if (_motion.length > maxPoints) _motion.removeAt(0);
+    final angle = s.angleDeg;
+    if (angle != null) {
+      _hasAngle = true;
+      _angles.add(angle);
+      if (_angles.length > maxPoints) _angles.removeAt(0);
+      arm.value = ArmPose(angle, s.direction);
+    }
     // Redraw at ~10 fps rather than on every 50 Hz packet.
     if (++_sinceRedraw >= 5) {
       _sinceRedraw = 0;
@@ -248,6 +285,7 @@ class WorkoutController extends ChangeNotifier {
     }
     wearable.removeListener(_onWearableChanged);
     _clock?.cancel();
+    arm.dispose();
     super.dispose();
   }
 }

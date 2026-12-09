@@ -34,6 +34,36 @@ void main() {
     expect(u.calibrated, isFalse);
   });
 
+  test('a model v1 rep packet with the stop flag', () {
+    final u = RepUpdate.fromPacket([
+      1, 0, 0, 0, ...u16(11), ...u16(900), ...u16(0), 0xFF, 1 | 2 | 8, //
+    ])!;
+    expect(u.stop, isTrue);
+    expect(u.warn2 && u.warn1, isTrue);
+  });
+
+  test('IMU packets: the model\'s forearm angle when sent', () {
+    final base = [1, 0, 0, 0, ...List.filled(12, 0)];
+    final old = ImuSample.fromPacket(base)!;
+    expect(old.angleDeg, isNull);
+    expect(old.direction, 0);
+
+    final lifting = ImuSample.fromPacket([...base, ...u16(845), 1])!;
+    expect(lifting.angleDeg, closeTo(84.5, 1e-9));
+    expect(lifting.direction, 1);
+
+    final lowering = ImuSample.fromPacket([
+      ...base,
+      ...u16(-25 & 0xFFFF),
+      0xFF,
+    ])!;
+    expect(lowering.angleDeg, closeTo(-2.5, 1e-9));
+    expect(lowering.direction, -1);
+
+    final unknown = ImuSample.fromPacket([...base, ...u16(0x8000), 0])!;
+    expect(unknown.angleDeg, isNull);
+  });
+
   test('a short packet is rejected', () {
     expect(RepUpdate.fromPacket([1, 2, 3]), isNull);
   });

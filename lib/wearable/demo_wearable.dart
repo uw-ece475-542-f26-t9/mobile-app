@@ -27,7 +27,8 @@ class DemoWearable {
   int _repsThisSet = 0;
   double _basePeak = 0, _baseTop = 0;
   int _lowLifts = 0; // lifts in a row at or under _warnSeconds
-  bool _warn2 = false, _warn1 = false;
+  bool _warn2 = false, _warn1 = false, _stop = false;
+  double _angle = 0; // forearm angle from hanging, like the model's
 
   Stream<ImuSample> get samples => _samples.stream;
   Stream<EmgSnapshot> get emg => _emg.stream;
@@ -53,7 +54,8 @@ class DemoWearable {
     _repsThisSet = 0;
     _basePeak = _baseTop = 0;
     _lowLifts = 0;
-    _warn2 = _warn1 = false;
+    _warn2 = _warn1 = _stop = false;
+    _angle = 0;
     if (active) {
       _reps.add(
         RepUpdate(
@@ -75,6 +77,7 @@ class DemoWearable {
     var gx = noise(4.0), gy = noise(4.0), gz = noise(4.0);
     var ax = noise(0.02), ay = noise(0.02), az = 1.0 + noise(0.02);
     var effort = 0.0; // biceps activation, 0 = relaxed
+    var direction = 0;
 
     if (_active) {
       final progress = min(_phase / _failureReps, 1.0);
@@ -85,6 +88,12 @@ class DemoWearable {
       final angle = 2 * pi * _phase;
       // The elbow angle goes 0 -> romDeg -> 0 each cycle; gx is its rate.
       gx = romDeg * pi / periodS * sin(angle) + noise(8);
+      _angle = romDeg * (1 - cos(angle)) / 2;
+      direction = gx > 20
+          ? 1
+          : gx < -20
+          ? -1
+          : 0;
       gy += 15 * progress * sin(angle * 2); // late-set wobble
       ax += 0.4 * sin(angle);
       ay += 0.3 * cos(angle);
@@ -126,6 +135,8 @@ class DemoWearable {
         gx: gx,
         gy: gy,
         gz: gz,
+        angleDeg: _angle,
+        direction: direction,
       ),
     );
   }
@@ -167,6 +178,8 @@ class DemoWearable {
 
     double? left;
     if (!baseline) {
+      // Like the wearable's cues: stop is the lift after the 1-rep warning.
+      _stop = _stop || _warn1;
       left = max(0.0, (_failureReps - lift) * periodS + noise(2));
       _lowLifts = left <= _warnSeconds ? _lowLifts + 1 : 0;
       _warn2 = _warn2 || _lowLifts >= 1;
@@ -180,6 +193,7 @@ class DemoWearable {
         secondsLeft: left,
         warn2: _warn2,
         warn1: _warn1,
+        stop: _stop,
         calibrated: true,
         hasModel: true,
       ),

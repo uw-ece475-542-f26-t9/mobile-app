@@ -22,6 +22,10 @@ class WearableProtocol {
   static const liftPacketLength = 19;
   static const imuRateHz = 50;
   static const imuPacketLength = 16;
+
+  /// IMU packets from model v1 firmware also carry the model's forearm
+  /// angle (bytes 16-18).
+  static const imuAnglePacketLength = 19;
   static const emgSnapshotHz = 10;
   static const emgPacketLength = 14;
   static const repPacketLength = 8;
@@ -41,10 +45,21 @@ class ImuSample {
     required this.gx,
     required this.gy,
     required this.gz,
+    this.angleDeg,
+    this.direction = 0,
   });
 
   /// Milliseconds since the ESP32 booted.
   final int timestampMs;
+
+  /// The on-device model's forearm angle from hanging (0 = arm hanging
+  /// straight, ~135 = top of a curl), or null until the model has found the
+  /// arm hanging, or with firmware that doesn't send it.
+  final double? angleDeg;
+
+  /// Which way the model sees the forearm moving: +1 lifting, -1 lowering,
+  /// 0 neither.
+  final int direction;
 
   /// Acceleration in g.
   final double ax, ay, az;
@@ -56,13 +71,20 @@ class ImuSample {
   ///   [0..3]   uint32 timestamp (ms)
   ///   [4..9]   int16  ax, ay, az (milli-g)
   ///   [10..15] int16  gx, gy, gz (0.1 deg/s)
+  /// and from model v1 firmware:
+  ///   [16..17] int16  forearm angle from hanging (0.1 deg), 0x8000 unknown
+  ///   [18]     int8   +1 lifting, -1 lowering, 0 neither
   /// Returns null if the packet is too short.
   static ImuSample? fromPacket(List<int> bytes) {
     if (bytes.length < WearableProtocol.imuPacketLength) return null;
     final data = ByteData.sublistView(Uint8List.fromList(bytes));
     double milliG(int offset) => data.getInt16(offset, Endian.little) / 1000;
     double deciDeg(int offset) => data.getInt16(offset, Endian.little) / 10;
+    final hasAngle = bytes.length >= WearableProtocol.imuAnglePacketLength;
+    final angle = hasAngle ? data.getInt16(16, Endian.little) : -0x8000;
     return ImuSample(
+      angleDeg: angle == -0x8000 ? null : angle / 10,
+      direction: hasAngle ? data.getInt8(18) : 0,
       timestampMs: data.getUint32(0, Endian.little),
       ax: milliG(4),
       ay: milliG(6),
@@ -134,6 +156,7 @@ class RepUpdate {
     this.warn2 = false,
     this.warn1 = false,
     this.calibrated = false,
+    this.stop = false,
     this.hasModel = false,
   });
 
@@ -161,6 +184,10 @@ class RepUpdate {
   /// Whether the wearable has this person's rest calibration.
   final bool calibrated;
 
+  /// The lift after the 1-rep warning is done: time to stop. The wearable
+  /// buzzes three times.
+  final bool stop;
+
   /// Whether the packet came from firmware with the on-device model.
   final bool hasModel;
 
@@ -173,7 +200,7 @@ class RepUpdate {
   ///            first prediction
   ///   [10]     reserved
   ///   [11]     flags: bit 0 2-rep warning, bit 1 1-rep warning,
-  ///            bit 2 calibrated
+  ///            bit 2 calibrated, bit 3 stop
   /// Returns null if the packet is too short.
   static RepUpdate? fromPacket(List<int> bytes) {
     if (bytes.length < WearableProtocol.repPacketLength) return null;
@@ -189,6 +216,7 @@ class RepUpdate {
       warn2: flags & 1 != 0,
       warn1: flags & 2 != 0,
       calibrated: flags & 4 != 0,
+      stop: flags & 8 != 0,
       hasModel: hasModel,
     );
   }

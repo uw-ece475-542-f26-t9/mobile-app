@@ -183,32 +183,36 @@ class _ActiveSet extends StatelessWidget {
                 BoardSetView(workout: workout)
               else
                 ..._appEstimate(context),
-              const SizedBox(height: 12),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Arm motion', style: text.titleSmall),
-                      Text(
-                        'How fast your forearm is turning, last '
-                        '${WorkoutController.motionWindow} s',
-                        style: text.bodySmall,
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        height: 90,
-                        child: MotionLine(
-                          values: workout.motion,
-                          range: 250,
-                          signed: false,
+              // The wearable's model sends the arm's angle (the arm card
+              // shows it); older firmware only the raw turning speed.
+              if (!workout.hasAngle) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Arm motion', style: text.titleSmall),
+                        Text(
+                          'How fast your forearm is turning, last '
+                          '${WorkoutController.motionWindow} s',
+                          style: text.bodySmall,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 90,
+                          child: MotionLine(
+                            values: workout.motion,
+                            range: 250,
+                            signed: false,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -318,12 +322,17 @@ class _AdviceBanner extends StatelessWidget {
       SetAdvice.almostDone => (
         const Color(0xFFE0A100),
         Icons.warning_amber_rounded,
-        fromBoard ? 'About 2 reps left' : 'Almost there — one more safe rep',
+        fromBoard ? '2 reps left' : 'Almost there — one more safe rep',
+      ),
+      SetAdvice.lastRep => (
+        const Color(0xFFE8671E),
+        Icons.looks_one_rounded,
+        'Last rep',
       ),
       SetAdvice.stop => (
         const Color(0xFFD9452B),
         Icons.front_hand,
-        fromBoard ? 'Last rep, then stop' : 'Stop now — rack the weight',
+        'Stop now — rack the weight',
       ),
     };
     return AnimatedContainer(

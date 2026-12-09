@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../wearable/protocol.dart';
+import '../widgets/arm_figure.dart';
+import '../widgets/charts.dart';
 import '../workout/workout_controller.dart';
 
 /// A set as the wearable's on-device model (model v1) sees it: the
@@ -20,6 +22,8 @@ class BoardSetView extends StatelessWidget {
       children: [
         _PredictionCard(board: board, lift: lift),
         const SizedBox(height: 12),
+        _ArmCard(workout: workout),
+        const SizedBox(height: 12),
         _FormCard(lift: lift),
         const SizedBox(height: 12),
         _MuscleCard(lift: lift),
@@ -31,6 +35,7 @@ class BoardSetView extends StatelessWidget {
 }
 
 const _amber = Color(0xFFE0A100);
+const _orange = Color(0xFFE8671E);
 const _red = Color(0xFFD9452B);
 const _green = Color(0xFF2E9E6A);
 
@@ -50,8 +55,10 @@ class _PredictionCard extends StatelessWidget {
       fontWeight: FontWeight.w700,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final leftColor = board.warn1
+    final leftColor = board.stop
         ? _red
+        : board.warn1
+        ? _orange
         : board.warn2
         ? _amber
         : scheme.onSurface;
@@ -112,10 +119,12 @@ class _PredictionCard extends StatelessWidget {
               spacing: 8,
               runSpacing: 6,
               children: [
-                if (board.warn1)
-                  const _Pill(color: _red, label: '1-rep warning')
+                if (board.stop)
+                  const _Pill(color: _red, label: 'Stop')
+                else if (board.warn1)
+                  const _Pill(color: _orange, label: '1 rep left')
                 else if (board.warn2)
-                  const _Pill(color: _amber, label: '2-rep warning'),
+                  const _Pill(color: _amber, label: '2 reps left'),
                 board.calibrated
                     ? const _Pill(color: _green, label: 'Calibrated')
                     : const _Pill(color: _amber, label: 'Not calibrated'),
@@ -150,6 +159,108 @@ class _Headline extends StatelessWidget {
         const SizedBox(height: 4),
         FittedBox(fit: BoxFit.scaleDown, child: child),
       ],
+    );
+  }
+}
+
+/// The arm as the model sees it, live: an animated figure at the model's
+/// forearm angle, the angle itself, and its last few seconds as a waveform.
+class _ArmCard extends StatelessWidget {
+  const _ArmCard({required this.workout});
+
+  final WorkoutController workout;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Your arm', style: text.titleSmall),
+            Text("Live, from the model's forearm angle", style: text.bodySmall),
+            SizedBox(
+              height: 170,
+              child: ValueListenableBuilder<ArmPose?>(
+                valueListenable: workout.arm,
+                builder: (context, pose, _) => Row(
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: ArmFigure(
+                        angleDeg: pose?.angleDeg,
+                        direction: pose?.direction ?? 0,
+                      ),
+                    ),
+                    Expanded(
+                      flex: 4,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (pose == null)
+                            Text(
+                              'Let your arm hang straight for a moment',
+                              style: text.bodyMedium,
+                            )
+                          else ...[
+                            Text(
+                              '${pose.angleDeg.round()}°',
+                              style: text.displaySmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              switch (pose.direction) {
+                                1 => 'Lifting',
+                                -1 => 'Lowering',
+                                _ => 'Holding',
+                              },
+                              style: text.titleSmall?.copyWith(
+                                color: pose.direction > 0
+                                    ? scheme.primary
+                                    : pose.direction < 0
+                                    ? scheme.tertiary
+                                    : null,
+                              ),
+                            ),
+                            Text('from hanging', style: text.bodySmall),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            SizedBox(
+              height: 64,
+              child: MotionLine(
+                values: workout.angles,
+                range: 150,
+                signed: false,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text(
+                  '${WorkoutController.motionWindow} s ago',
+                  style: text.labelSmall,
+                ),
+                const Spacer(),
+                Text('now', style: text.labelSmall),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -250,7 +361,7 @@ class _LiftTable extends StatelessWidget {
     TextStyle? cell(BoardLift l) => text.bodySmall?.copyWith(
       fontFeatures: const [FontFeature.tabularFigures()],
       color: l.warn1
-          ? _red
+          ? _orange
           : l.warn2
           ? _amber
           : null,
