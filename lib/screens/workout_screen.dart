@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/battery_indicator.dart';
 import '../widgets/charts.dart';
 import '../workout/workout_controller.dart';
 import 'board_set_view.dart';
@@ -80,6 +81,7 @@ class _Ready extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final last = workout.history.firstOrNull;
+    final battery = workout.wearable.battery;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -118,6 +120,23 @@ class _Ready extends StatelessWidget {
                     ? 'Wearable awake'
                     : 'Wearable idle: sensors off until you tap Start',
                 style: text.bodySmall,
+              ),
+            ],
+          ),
+        ],
+        if (battery != null && battery.low) ...[
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(batteryIcon(battery), size: 16, color: scheme.error),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '${batteryDescription(battery)}. It turns itself off when '
+                  'the battery runs flat.',
+                  style: text.bodySmall?.copyWith(color: scheme.error),
+                ),
               ),
             ],
           ),

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../wearable/wearable_controller.dart';
+import '../widgets/battery_indicator.dart';
 import '../widgets/charts.dart';
 import '../widgets/tiles.dart';
 import '../workout/history_store.dart';
@@ -135,6 +136,8 @@ class _DeviceCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final connected = wearable.isConnected;
     final color = connected ? const Color(0xFF2E9E6A) : scheme.outline;
+    final battery = connected ? wearable.battery : null;
+    final low = battery?.low ?? false;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: ListTile(
@@ -148,13 +151,20 @@ class _DeviceCard extends StatelessWidget {
         ),
         title: Text(connected ? wearable.connected!.name : 'No wearable'),
         subtitle: Text(
-          connected
-              ? (wearable.isDemo
-                    ? 'Connected · simulated data'
-                    : 'Connected')
+          low
+              ? batteryDescription(battery!)
+              : connected
+              ? (wearable.isDemo ? 'Connected · simulated data' : 'Connected')
               : 'Tap to connect',
+          style: low ? TextStyle(color: scheme.error) : null,
         ),
-        trailing: const Icon(Icons.chevron_right),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (battery != null) BatteryIndicator(battery: battery),
+            const Icon(Icons.chevron_right),
+          ],
+        ),
       ),
     );
   }
