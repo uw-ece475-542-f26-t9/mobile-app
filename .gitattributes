@@ -26,3 +26,6 @@
 *.jar binary
 *.keystore binary
 *.jks binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
