@@ -1,6 +1,6 @@
 {
-    "name": "Fatigue Coach",
-    "short_name": "Fatigue Coach",
+    "name": "Hercules Fatigue Monitor",
+    "short_name": "Hercules",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

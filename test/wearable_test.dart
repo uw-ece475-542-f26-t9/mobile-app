@@ -78,9 +78,9 @@ void main() {
 
   test('lists devices with our service under their own name', () {
     final w = FoundWearable.fromScanResult(
-      _scanResult(name: 'Team9-Fatigue-Sensor', services: _ourService),
+      _scanResult(name: 'Hercules Fatigue Monitor', services: _ourService),
     )!;
-    expect(w.name, 'Team9-Fatigue-Sensor');
+    expect(w.name, 'Hercules Fatigue Monitor');
     expect(w.id, '14:C1:9F:C7:F9:05');
   });
 

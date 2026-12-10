@@ -4,7 +4,7 @@ import 'dart:typed_data';
 /// (fatigue_sensor.ino in the embedded repo). Keep these in sync with the
 /// #defines in the sketch.
 class WearableProtocol {
-  static const deviceName = 'Team9-Fatigue-Sensor';
+  static const deviceName = 'Hercules Fatigue Monitor';
   static const serviceUuid = '7fc2f476-4996-49df-b915-54e84d61fedb';
   static const imuCharUuid = 'beb5483e-36e1-4688-b7f5-ea07361b26a8';
   static const emgCharUuid = '53e27fb3-6de1-4f27-8303-d663c79b818b';

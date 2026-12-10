@@ -11,7 +11,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const FatigueCoachApp());
-    expect(find.text('Fatigue Coach'), findsOneWidget);
+    expect(find.text('Hercules Fatigue Monitor'), findsOneWidget);
 
     // Splash plays, then fades to the connect page.
     await tester.pump(const Duration(seconds: 3));
@@ -70,6 +70,53 @@ void main() {
     await tester.tap(find.text('Disconnect'));
     await tester.pumpAndSettle();
     expect(find.text('Not connected'), findsOneWidget);
+  });
+
+  testWidgets('the stop warning shows a popup whose only option is End set', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const FatigueCoachApp());
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('No hardware? Try the demo wearable'));
+    await tester.pump();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start a set'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start'));
+    await tester.pump();
+
+    // Curl until the demo's model says stop (a minute or so of lifts).
+    final popup = find.text('Stop now');
+    for (var i = 0; i < 1500 && popup.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(popup, findsOneWidget);
+    expect(find.textContaining('Rack the weight'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300)); // pop-in done
+
+    // Taps outside the popup (another tab, the old End set) do nothing.
+    await tester.tap(find.byIcon(Icons.home_outlined), warnIfMissed: false);
+    await tester.pump();
+    expect(find.text('Workout'), findsWidgets);
+    expect(popup, findsOneWidget);
+
+    // Its End set ends the set and closes it.
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(of: popup, matching: find.byType(Material)).first,
+        matching: find.text('End set'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(popup, findsNothing);
+    expect(find.text('Start'), findsOneWidget);
+
+    await tester.tap(find.text('Connected'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Disconnect'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('skip connecting goes straight to home', (tester) async {

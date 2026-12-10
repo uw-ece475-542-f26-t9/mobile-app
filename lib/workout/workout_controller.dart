@@ -9,6 +9,7 @@ import '../fatigue/rep_features.dart';
 import '../wearable/protocol.dart';
 import '../wearable/wearable_controller.dart';
 import 'history_store.dart';
+import 'metronome.dart';
 
 /// How close the lifter is to the safe end of the set. With the wearable's
 /// model: its 2-rep warning, its 1-rep warning, then stop on the lift after
@@ -46,15 +47,21 @@ class BoardLift {
 /// (or, with older firmware, estimates fatigue in the app), and keeps the
 /// history.
 class WorkoutController extends ChangeNotifier {
-  WorkoutController(this.wearable, {HistoryStore? store, FatigueModel? model})
-    : _store = store ?? HistoryStore(),
-      _model = model ?? const VelocityLossModel() {
+  WorkoutController(
+    this.wearable, {
+    HistoryStore? store,
+    FatigueModel? model,
+    Metronome? metronome,
+  }) : _store = store ?? HistoryStore(),
+       _model = model ?? const VelocityLossModel(),
+       metronome = metronome ?? Metronome() {
     _subs
       ..add(wearable.samples.listen(_onSample))
       ..add(wearable.emg.listen(_onEmg))
       ..add(wearable.reps.listen(_onReps))
       ..add(wearable.lifts.listen(_onLift));
     wearable.addListener(_onWearableChanged);
+    this.metronome.preload();
     _loadHistory();
   }
 
@@ -67,6 +74,10 @@ class WorkoutController extends ChangeNotifier {
   final ValueNotifier<ArmPose?> arm = ValueNotifier(null);
 
   final WearableController wearable;
+
+  /// Keeps the set's tempo (up on the lift, down on the lowering) from Start
+  /// until the stop warning.
+  final Metronome metronome;
   final HistoryStore _store;
   final _subs = <StreamSubscription<dynamic>>[];
 
@@ -168,6 +179,7 @@ class WorkoutController extends ChangeNotifier {
     _fatigue = null;
     _peakFatigue = null;
     wearable.setActive(true);
+    metronome.start();
     _clock = Timer.periodic(
       const Duration(seconds: 1),
       (_) => notifyListeners(),
@@ -202,6 +214,7 @@ class WorkoutController extends ChangeNotifier {
     _startedAt = null;
     _clock?.cancel();
     _clock = null;
+    metronome.stop();
     wearable.setActive(false);
   }
 
@@ -258,6 +271,10 @@ class WorkoutController extends ChangeNotifier {
     if (advice != before && advice != SetAdvice.keepGoing) {
       HapticFeedback.heavyImpact();
     }
+    // The stop warning (rack the weight) ends the tempo with an alarm.
+    if (advice == SetAdvice.stop && before != SetAdvice.stop) {
+      metronome.stopWithAlarm();
+    }
     notifyListeners();
   }
 
@@ -285,6 +302,7 @@ class WorkoutController extends ChangeNotifier {
     }
     wearable.removeListener(_onWearableChanged);
     _clock?.cancel();
+    metronome.dispose();
     arm.dispose();
     super.dispose();
   }

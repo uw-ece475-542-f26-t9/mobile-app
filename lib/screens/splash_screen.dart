@@ -3,7 +3,8 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 /// Animated intro: a ring sweeps green → amber → red like a set building
-/// fatigue, the dumbbell pops in, then the name and tagline rise into place.
+/// fatigue, the Hercules emblem (a flexed bicep in a laurel wreath) pops in,
+/// then the name and tagline rise into place.
 /// Tap anywhere to skip.
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key, required this.onDone});
@@ -74,7 +75,7 @@ class _SplashScreenState extends State<SplashScreen>
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   SizedBox.square(
-                    dimension: 168,
+                    dimension: 200,
                     child: CustomPaint(
                       painter: _SweepRingPainter(_ring.value),
                       child: Center(
@@ -82,10 +83,11 @@ class _SplashScreenState extends State<SplashScreen>
                           scale: _icon.value,
                           child: Transform.rotate(
                             angle: -pi / 4 * (1 - _icon.value),
-                            child: const Icon(
-                              Icons.fitness_center,
-                              size: 72,
-                              color: Colors.white,
+                            child: Image.asset(
+                              'assets/branding/emblem.png',
+                              width: 172,
+                              height: 172,
+                              semanticLabel: 'Hercules emblem',
                             ),
                           ),
                         ),
@@ -96,7 +98,8 @@ class _SplashScreenState extends State<SplashScreen>
                   _Rise(
                     t: _title.value,
                     child: Text(
-                      'Fatigue Coach',
+                      'Hercules Fatigue Monitor',
+                      textAlign: TextAlign.center,
                       style: text.headlineMedium?.copyWith(
                         color: Colors.white,
                         fontWeight: FontWeight.w700,

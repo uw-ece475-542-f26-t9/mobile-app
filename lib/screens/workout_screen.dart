@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../widgets/battery_indicator.dart';
 import '../widgets/charts.dart';
+import '../workout/metronome.dart';
 import '../workout/workout_controller.dart';
 import 'board_set_view.dart';
 
@@ -194,6 +195,7 @@ class _ActiveSet extends StatelessWidget {
           started: fatigue != null || workout.boardModel?.secondsLeft != null,
           fromBoard: workout.adviceFromBoard,
         ),
+        _MetronomeStrip(metronome: workout.metronome),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.all(16),
@@ -312,6 +314,75 @@ class _ActiveSet extends StatelessWidget {
         style: text.bodySmall,
       ),
     ];
+  }
+}
+
+/// The metronome's beat: Up on the high tick, Down on the low one.
+class _MetronomeStrip extends StatelessWidget {
+  const _MetronomeStrip({required this.metronome});
+
+  final Metronome metronome;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<Beat?>(
+      valueListenable: metronome.beat,
+      builder: (context, beat, _) {
+        Widget half(Beat b, IconData icon, String label) {
+          final on = beat == b;
+          return Expanded(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 120),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: on ? scheme.primary : scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: on ? scheme.onPrimary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: text.titleSmall?.copyWith(
+                      color: on ? scheme.onPrimary : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Row(
+            children: [
+              Icon(
+                beat == null ? Icons.music_off : Icons.music_note,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                beat == null ? 'Metronome off' : '${metronome.bpm} bpm',
+                style: text.labelLarge,
+              ),
+              const SizedBox(width: 12),
+              half(Beat.up, Icons.arrow_upward_rounded, 'Up'),
+              const SizedBox(width: 8),
+              half(Beat.down, Icons.arrow_downward_rounded, 'Down'),
+            ],
+          ),
+        );
+      },
+    );
   }
 }
 

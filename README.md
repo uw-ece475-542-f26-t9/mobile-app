@@ -1,4 +1,4 @@
-# Team 9 Mobile App — Fatigue Coach
+# Team 9 Mobile App — Hercules Fatigue Monitor
 
 Authors: Milo Ridenour, Bernardo Lin, Adi Bhagwani, James Lee  
 ECE 475/542 Team 9
@@ -45,8 +45,12 @@ The app has four parts:
      breaks down, your speed, curl height and shakiness compared with your
      first 3 lifts, the muscle signal (EMG pitch, effort, electrode contact),
      and every lift so far. The banner turns amber at the model's 2-rep
-     warning and red at its 1-rep warning. A set can't start unless a
-     wearable is connected.
+     warning, orange at its 1-rep warning and red when it says stop. A
+     60 bpm metronome starts with the set to pace your reps: a high tick for
+     up (lift), a low tick for down (lower), so each rep takes two seconds.
+     When the model says stop, the metronome stops, an alarm plays, and a
+     **Stop now** popup covers the app until you tap its **End set**. A set
+     can't start unless a wearable is connected.
    - **History** lists every saved set with its reps and duration.
 4. **Connection chip.** The chip in the top-right corner shows whether the
    wearable is connected, and its battery level (red when low). Tap it to
@@ -223,7 +227,8 @@ with the real wearable without a phone.
 1. Install the desktop build tools:
 
    ```bash
-   sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev
+   sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev \
+     libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-plugins-good
    ```
 
 2. Install BlueZ (Linux's Bluetooth service; most desktops already have it)
@@ -317,7 +322,7 @@ it from that folder; it needs the `lib/` and `data/` folders next to it.
 The wearable runs `fatigue_sensor/fatigue_sensor.ino` from the
 [embedded repo](https://github.com/uw-ece475-542-f26-t9/embedded): a
 MyoWare 2.0 EMG sensor on the biceps and an MPU-6050 IMU on the forearm. It
-advertises as **`Team9-Fatigue-Sensor`** with one service and three
+advertises as **`Hercules Fatigue Monitor`** with one service and three
 characteristics, and the app only connects to a device that has all three:
 
 |                                   | UUID                                   |
@@ -431,6 +436,7 @@ lib/
 │   ├── home_screen.dart        Dashboard: device, start a set, weekly activity, recent sets
 │   ├── workout_screen.dart     Start / end a set, advice banner
 │   ├── board_set_view.dart     Live set from the wearable's model v1: prediction, form, EMG, lifts
+│   ├── stop_popup.dart         Stop now popup over the whole app; its only button is End set
 │   └── history_screen.dart     All saved sets with stats and a reps chart
 ├── fatigue/
 │   ├── rep_features.dart       Per-rep features (velocity loss, ROM, EMG ratios…)
@@ -441,6 +447,7 @@ lib/
 │   └── demo_wearable.dart      Simulated wearable for development without hardware
 ├── workout/
 │   ├── workout_controller.dart Set state, reps, the wearable model's lifts
+│   ├── metronome.dart          60 bpm up/down metronome and the stop alarm
 │   └── history_store.dart      Saves sets on the device (shared_preferences)
 └── widgets/
     ├── battery_indicator.dart  The wearable's battery icon, label and sentence
@@ -449,16 +456,28 @@ lib/
 test/
 ├── battery_indicator_test.dart Battery labels, icons and the low color
 ├── fatigue_test.dart           Features and the velocity-loss fallback
+├── metronome_test.dart         Metronome timing and up/down order
+├── workout_metronome_test.dart Metronome runs from Start until the stop warning
 ├── protocol_test.dart          Rep packet decoding, with and without model v1; battery packets
 ├── wearable_test.dart          Packet decoding and scan filtering
 └── widget_test.dart            End-to-end UI flow using the demo wearable
+assets/
+├── sounds/                     Metronome ticks and the stop alarm
+└── branding/                   The Hercules emblem (splash logo) and icon SVG
+tool/
+└── make_icons.py               Draws the emblem and writes every app icon from it
 ```
+
+The app icon is a flexed bicep inside a laurel wreath. To change it, edit
+`tool/make_icons.py` and run `python3 tool/make_icons.py` (needs
+`rsvg-convert`: `brew install librsvg` or `sudo apt install librsvg2-bin`).
 
 Packages we use:
 [`flutter_blue_plus`](https://pub.dev/packages/flutter_blue_plus) for BLE
 (free under its license for educational use),
 [`shared_preferences`](https://pub.dev/packages/shared_preferences) for saving
-history.
+history, [`audioplayers`](https://pub.dev/packages/audioplayers) for the
+metronome ticks and stop alarm (`assets/sounds/`; Linux needs the GStreamer packages above).
 
 ---
 
@@ -554,7 +573,7 @@ for iOS and macOS builds.
 
 **The wearable never appears when scanning**  
 Check that it's powered on and advertising (the serial monitor prints
-`Advertising as Team9-Fatigue-Sensor`), that Bluetooth is on, and that no other phone is
+`Advertising as Hercules Fatigue Monitor`), that Bluetooth is on, and that no other phone is
 connected to it. Tap **Connect** again; each scan lasts 8 seconds.
 
 **"This device is not running the Team 9 firmware."**  

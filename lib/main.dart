@@ -4,6 +4,7 @@ import 'screens/connect_screen.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/splash_screen.dart';
+import 'screens/stop_popup.dart';
 import 'screens/workout_screen.dart';
 import 'wearable/wearable_controller.dart';
 import 'widgets/battery_indicator.dart';
@@ -68,11 +69,13 @@ class _FatigueCoachAppState extends State<FatigueCoachApp> {
     );
 
     return MaterialApp(
-      title: 'Fatigue Coach',
+      title: 'Hercules Fatigue Monitor',
       navigatorKey: _navigator,
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
+      // Above every page, so the stop popup shows wherever you are.
+      builder: (context, app) => StopPopup(workout: _workout, child: app!),
       home: SplashScreen(onDone: _showOnboardingConnect),
     );
   }
